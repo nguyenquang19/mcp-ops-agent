@@ -87,7 +87,7 @@ def _routing_mode_env() -> RoutingMode:
 
 ROUTING_MODE: RoutingMode = _routing_mode_env()  # placeholder; winner chosen on dev in Week 4
 
-OLLAMA_DEV_MODEL: str = "qwen2.5:7b"  # local dev model (Week 2)
+OLLAMA_DEV_MODEL: str = os.environ.get("OLLAMA_DEV_MODEL", "qwen3.5:9b")  # local dev model (Week 2)
 SMALL_MODEL: str | None = None  # API pair chosen after Week-3 pilot
 STRONG_MODEL: str | None = None  # API pair chosen after Week-3 pilot
 

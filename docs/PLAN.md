@@ -83,7 +83,7 @@ Xây một lõi agent vận hành đơn hàng (tra cứu, đổi/trả/hủy, tu
 | SQL Guard | `sqlglot` + SQLite `mode=ro` + `set_authorizer` + `set_progress_handler` (chạy trong `asyncio.to_thread`) |
 | RAG | `qdrant-client` (local file) + `rank-bm25` (`snowballstemmer` tiếng Bồ Đào Nha) + RRF (`k=60`) tự viết |
 | Embedding | `fastembed` (model đa ngôn ngữ hỗ trợ tiếng Bồ, chọn từ `list_supported_models()`, tải sẵn lúc build) |
-| LLM | Ollama `qwen2.5:7b` khi dev; 1 cặp API small + strong (bật prompt caching) chốt sau pilot Tuần 3 |
+| LLM | Ollama `qwen3.5:9b` khi dev; 1 cặp API small + strong (bật prompt caching) chốt sau pilot Tuần 3 |
 | Observability & UI | `telemetry.py` → `logs/traces.jsonl` + CLI `rich` |
 
 ---

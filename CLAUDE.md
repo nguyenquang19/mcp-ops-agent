@@ -1,0 +1,49 @@
+# CLAUDE.md — Luật làm việc cho repo `mcp-ops-agent`
+
+Đọc file này trước khi sửa bất kỳ thứ gì. Kế hoạch đầy đủ: [`docs/PLAN.md`](docs/PLAN.md). Interface: [`SPEC.md`](SPEC.md).
+
+## 1. Scope freeze (PLAN §8) — CẤM thêm
+Web UI · FastAPI · Postgres/Redis/Elasticsearch · Langfuse · DeepEval/RAGAS · LangGraph checkpointer (multi-turn) · fine-tune · dùng LLM để chế dữ liệu đơn hàng / đáp án SQL.
+Chỉ làm đúng tuần đang được giao (hiện tại: **Tuần 1** — `data/`, `sql_server.py`, `rag_server.py`, tests). Không viết trước code tuần sau (router, guard, verifier, policy_engine, mcp_client, telemetry, cli, tau_agent, eval/...).
+
+## 2. Contract-first
+- Contract = `SPEC.md`, `src/schemas.py`, `src/config.py`, `pyproject.toml`, `mcp_servers.yaml`. Code phải khớp contract; **đổi contract hoặc thêm/bớt dependency phải xin Coordinator trước** (post lên board, chờ duyệt).
+- Tool MCP trả về đúng pydantic model trong `schemas.py`. Không thêm field tự chế (`extra="forbid"`).
+- Mọi hằng số (đường dẫn, timeout, số dòng, k, model, collection) lấy từ `src.config`. Không hard-code.
+
+## 3. No silent fallback
+- Mọi lỗi lộ qua trường `status` (`ok | blocked | error | timeout | tool_unavailable | failed`) + `error` dễ đọc. Không nuốt exception, không trả kết quả rỗng giả “ok”.
+- Thiếu tài nguyên (DB, index, model, kaggle.json, mạng) → lỗi rõ ràng kèm lệnh khắc phục. Không tự chuyển sang phương án khác (vd. BM25-only khi thiếu Qdrant, hay tự sửa `AS_OF_DATE`).
+- Test thiếu tài nguyên → **skip có lý do** qua marker `needs_db` / `needs_index` / `network` (xử lý ở `tests/conftest.py`). Không `pass` giả, không assert lỏng cho “xanh”.
+
+## 4. Quy tắc stdio (MCP)
+- Trong `src/`: **cấm `print()`** (ruff `T20` sẽ báo). stdout của server chỉ chứa JSON-RPC.
+- Log qua `logging` → `sys.stderr` (cấu hình trong `main()` của server). Cảnh báo/progress bar của thư viện phải đi stderr.
+- Có test `tests/test_mcp_stdio_clean.py` kiểm tra từng dòng stdout là JSON-RPC hợp lệ.
+- Script trong `data/` và tests được phép `print`.
+
+## 5. Ownership & phối hợp swarm
+- Mỗi worker chỉ sửa **file mình sở hữu** (giao trong brief). Hai worker không bao giờ sửa chung một file. Cần đổi file người khác → nhờ chủ file qua board.
+- Tuần 1: Contract worker — contract files + `tests/conftest.py` + `tests/test_contract.py`. Carbon — `data/build_db.py`, `src/mcp_servers/sql_server.py`, `tests/test_sql_server.py`, `tests/test_mcp_stdio_clean.py`. Neon — `data/fetch_laws.py`, `data/laws/`, `data/SOURCES.md`, `src/mcp_servers/rag_server.py`, `tests/test_rag_server.py`.
+- Review chéo bắt buộc (Neon ↔ Carbon); author không tự duyệt; Coordinator duyệt cuối.
+- Không commit: `*.db`, `data/raw/`, `data/qdrant/`, `.fastembed_cache/`, `logs/`, `kaggle.json`, `.env`. **Có** commit: `uv.lock`, `data/laws/*.jsonl`, `data/SOURCES.md`.
+- Commit message dạng Conventional Commits (`feat(sql): ...`, `test(rag): ...`, `fix(...)`). Không push remote trừ khi người dùng yêu cầu.
+
+## 6. Lệnh (Windows: không có `make`, chạy trực tiếp)
+```powershell
+uv sync                                                    # cài deps (cần mạng)
+uv run pytest                                              # toàn bộ test (-ra in lý do skip)
+uv run pytest -m "not needs_db and not needs_index"        # chỉ test offline
+uv run ruff check src tests data                           # lint
+uv run ruff format src tests data                          # format
+uv run python -m data.build_db                             # ops.db (cần kaggle.json)
+uv run python -m data.fetch_laws                           # data/laws/*.jsonl
+uv run python -m src.mcp_servers.rag_server --build-index  # Qdrant index + tải model
+uv run python -m src.mcp_servers.sql_server                # chạy MCP server (stdio)
+```
+Biến môi trường override: `OPS_DB_PATH`, `LAWS_DIR`, `QDRANT_PATH`, `FASTEMBED_CACHE_PATH`, `LOG_DIR`, `LOG_LEVEL`, `ROUTING_MODE`, `RUN_NETWORK_TESTS=1`.
+
+## 7. Bất biến dữ liệu
+- `AS_OF_DATE = "2018-10-17 17:30:18"` là “hôm nay” của Track B. SQL không bao giờ dùng `'now'`/`CURRENT_*`.
+- Đáp án/gold chỉ sinh từ dữ liệu thật bằng code (`compute_gold.py`), không do LLM viết.
+- `mcp` SDK pin `<2` (API `FastMCP` v1).

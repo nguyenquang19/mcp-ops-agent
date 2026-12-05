@@ -1,0 +1,32 @@
+# MCP servers for Track B. Read by src/mcp_client.py (Week 2).
+# Repo B integration point: swap `command`/`args` for a passthrough proxy without
+# touching any Repo A code (PLAN §9).
+#
+# Conventions:
+# - `cwd` is resolved relative to THIS file's directory (the repo root).
+# - Relative paths in `env` are resolved by src/config.py against the repo root.
+# - Servers speak MCP JSON-RPC over stdio; stdout carries protocol only, logs go to stderr.
+servers:
+  sql:
+    command: uv
+    args: [run, python, -m, src.mcp_servers.sql_server]
+    cwd: .
+    env:
+      OPS_DB_PATH: data/ops.db
+      LOG_LEVEL: INFO
+  rag:
+    command: uv
+    args: [run, python, -m, src.mcp_servers.rag_server]
+    cwd: .
+    env:
+      LAWS_DIR: data/laws
+      QDRANT_PATH: data/qdrant
+      FASTEMBED_CACHE_PATH: .fastembed_cache
+      LOG_LEVEL: INFO
+  # TODO(Tuần 6): ops_actions -> src.mcp_servers.ops_actions_server
+  #   (simulated write tool submit_refund_ticket, JSONL request log; demo for Repo B)
+  # ops_actions:
+  #   command: uv
+  #   args: [run, python, -m, src.mcp_servers.ops_actions_server]
+  #   cwd: .
+  #   env: {}

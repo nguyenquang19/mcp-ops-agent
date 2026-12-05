@@ -1,0 +1,68 @@
+[project]
+name = "mcp-ops-agent"
+version = "0.1.0"
+description = "Reliable Customer-Ops Agent & Cascading Model Router (MCP stdio, tau2-bench retail + Olist/Brazilian consumer law)"
+readme = "docs/PLAN.md"
+requires-python = ">=3.11"
+dependencies = [
+    # FastMCP (mcp.server.fastmcp), stdio, structured tool output. Pinned <2: mcp 2.x
+    # renamed FastMCP -> MCPServer and changed APIs; contract is written against v1.
+    "mcp>=1.10,<2",
+    "pydantic>=2.7",
+    "sqlglot>=25",            # SQL guard layer 1-2 (AST)
+    "qdrant-client>=1.10",    # local-file vector store
+    "rank-bm25>=0.2.2",
+    "snowballstemmer>=2.2",   # Portuguese stemmer for BM25
+    "fastembed>=0.4",         # ONNX embeddings (multilingual)
+    "pyyaml>=6",
+    "httpx>=0.27",            # fetch_laws
+    "beautifulsoup4>=4.12",   # fetch_laws
+    "lxml>=5",                # fetch_laws parser backend
+    "kaggle>=1.6",            # build_db (Olist download; needs kaggle.json)
+    "rich>=13",               # CLI (Week 2)
+    "langgraph>=0.2",         # Core Policy Engine (Week 2)
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[tool.uv]
+# Not an installable package: modules are run from the repo root with
+# `uv run python -m src...` / `uv run python -m data...`.
+package = false
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# -ra: always print the reason of every skip/xfail (no silent skips).
+addopts = "-ra --strict-markers"
+markers = [
+    "needs_db: requires the real Olist SQLite DB at config.DB_PATH (built by data/build_db.py; needs kaggle.json)",
+    "needs_index: requires the Qdrant index at config.QDRANT_PATH and the fastembed model cache (built by `rag_server --build-index`)",
+    "network: requires internet access; skipped unless RUN_NETWORK_TESTS=1",
+]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["data/raw", "data/qdrant", "data/laws", ".fastembed_cache"]
+
+[tool.ruff.lint]
+# T20 (flake8-print) bans print(): MCP servers must never write to stdout.
+select = ["E", "F", "W", "I", "B", "UP", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+# Offline scripts and tests may print; src/ may not.
+"data/**" = ["T20"]
+"tests/**" = ["T20"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src", "data"]

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Data artifacts (never commit)
+*.db
+*.db-journal
+*.sqlite
+data/raw/
+data/qdrant/
+data/.cache/
+.fastembed_cache/
+kaggle.json
+
+# Logs / env
+logs/
+.env

@@ -40,4 +40,6 @@ Each `.jsonl` file contains UTF-8 `LawChunk` records (1 article per chunk, valid
 - **Kaggle slug:** `olistbr/brazilian-ecommerce`
 - **License:** CC BY-NC-SA 4.0
 - **Expected `AS_OF_DATE`:** `2018-10-17 17:30:18` (`max(orders.order_purchase_timestamp)`)
-- **`ops.db` SHA-256:** `pending — cần kaggle.json`
+- **Built (UTC ISO-8601):** `2026-12-05T10:18:43Z`
+- **Row counts:** `orders`: 99,441 · `order_items`: 112,650 · `order_payments`: 103,886 · `order_reviews`: 99,224 · `customers`: 99,441 · `sellers`: 3,095 · `products`: 32,951 · `category_translation`: 71
+- **`ops.db` SHA-256:** `4c5bf974f7bb888204d02201fa5d76be505fbeb2c1e55f35af8de4deb8ea8396`

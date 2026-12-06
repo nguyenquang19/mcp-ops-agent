@@ -1,7 +1,7 @@
-# SPEC — `mcp-ops-agent` (Tuần 1–2: MCP servers Track B + Core Policy Engine)
+# SPEC — `mcp-ops-agent` (Tuần 1–3: MCP servers Track B + Core Policy Engine + Track A `tau2-bench`)
 
 > Nguồn sự thật cho interface. Kiểu dữ liệu chuẩn nằm ở [`src/schemas.py`](src/schemas.py), hằng số ở [`src/config.py`](src/config.py). Nếu SPEC và code lệch nhau → báo Coordinator, không tự “chọn một bên”.
-> Phạm vi file này: Tuần 1 (sql_server, rag_server, data) và Tuần 2 (mcp_client, core, telemetry, cli).
+> Phạm vi file này: Tuần 1 (sql_server, rag_server, data), Tuần 2 (mcp_client, core, telemetry, cli), và Tuần 3 (`PolicyEngine` deferral, `tau_agent.py`, `data/fetch_tau2.py`, `eval/splits.py`, `eval/run_tau_eval.py`).
 
 ## 0. Lệnh chạy (Windows không có `make` — dùng cột phải)
 
@@ -355,3 +355,73 @@ Deterministic, 0 token:
 ## 14. DoD Tuần 2 (nguyên văn PLAN §7)
 > `mcp_client.py`, `core/` (`router.py`, `guard.py`, `verifier.py`, `policy_engine.py`), `telemetry.py`, `cli.py`. Chạy Track B trên Ollama.
 > CLI trả đúng 5 câu kết hợp SQL + Luật. Cố tình gây lỗi SQL → tự sửa ở lần thử 2. Cố tình gọi tool ghi khi chưa hỏi khách → `pre_tool_guard` chặn trước khi chạm tool. Trace ghi đủ token, latency, escalated.
+
+---
+
+## 15. `PolicyEngine` External-Tool Deferral (Tuần 3 — Track A)
+
+Track A để `tau2.orchestrator.orchestrator.Orchestrator` trực tiếp thực thi tool trên `RetailDB` in-memory, còn `PolicyEngine` giữ nguyên định tuyến per-turn, `pre_tool_guard`, `post_verifier`, escalation và `telemetry`:
+- `PolicyEngine.__init__(..., defer_tool_execution: bool = False)`: giữ mặc định `False` để Track B hoạt động y nguyên.
+- Graph thêm điều kiện rẽ nhánh ngay sau `START` (`_route_entry`):
+  - Nếu `state.pending_tool_call is not None` (đang resume sau khi `Orchestrator` chạy tool xong) → nhảy thẳng vào `"post_verifier"`.
+  - Ngược lại (`state.route is None` — đầu lượt user mới) → vào `"router"`.
+- Khi `defer_tool_execution=True` và `_node_pre_tool_guard` trả `guard_decision.status == "ok"`, `_route_after_guard` trả `END` (không gọi `_node_execute_tool`, giữ `state.pending_tool_call` và chưa gọi `finalize`).
+- Hai helper async trên `PolicyEngine`:
+  - `async def start_external_turn(self, messages: list[dict[str, Any]], *, track: Track = "A", task_id: str, turn_index: int = 0, trial: int = 0, routing_mode: RoutingMode | None = None, max_steps: int = config.TAU_MAX_STEPS_PER_TURN, max_llm_calls: int = config.TAU_MAX_LLM_CALLS_PER_TURN) -> State`: chạy đồ thị từ `START` tới khi ra `pending_tool_call` (chờ thực thi ngoài) hoặc `final` (đã qua `finalize` ghi trace).
+  - `async def resume_external_turn(self, state: State, tool_call: ToolCall, tool_result: dict[str, Any]) -> State`: cập nhật `steps += 1`, nối `tool_call.name` vào `tool_calls`, nối `tool_result` vào `tool_results`, nối message `role="tool"` vào `messages`, giữ `pending_tool_call=tool_call` rồi `run_state(...)` để `_route_entry` nhảy vào `post_verifier` → `agent` (hoặc `finalize`).
+
+---
+
+## 16. `src/tau_agent.py` (Tuần 3)
+
+- `TauAgentState(BaseModel)`:
+  - `messages: list[APICompatibleMessage]` (lịch sử `tau2` để tương thích `get_init_state(message_history)`).
+  - `active_turn_state: State | None = None` (lưu `State` đang dở giữa các bước gọi tool trong cùng 1 lượt user).
+  - `turn_index: int = 0` (tăng thêm 1 mỗi khi kết thúc 1 lượt `UserMessage`, sau khi `finalize` ghi xong đúng 1 `TraceRecord`).
+- `class TauPolicyAgent(HalfDuplexAgent[TauAgentState])`:
+  - `__init__(self, tools: list[Tool], domain_policy: str, *, routing_mode: RoutingMode = config.ROUTING_MODE, small_model: str | None = None, strong_model: str | None = None, llm_client: LLMClient | None = None, trace_path: Path | None = None, task_id: str = "tau2", trial: int = 0, seed: int | None = None, max_steps_per_turn: int = config.TAU_MAX_STEPS_PER_TURN, max_llm_calls_per_turn: int = config.TAU_MAX_LLM_CALLS_PER_TURN, llm: str | None = None, llm_args: dict | None = None)`
+  - Dùng `PolicyEngine(..., defer_tool_execution=True, small_model=small_model or config.SMALL_MODEL or config.TAU_SMALL_MODEL, strong_model=strong_model or config.STRONG_MODEL or config.TAU_STRONG_MODEL, trace_path=trace_path)`.
+  - System prompt gộp `domain_policy` của `tau2` với quy tắc Track A: luôn tra cứu thông tin qua tool đọc trước khi kết luận; trước mọi hành động ghi (`cancel_*`, `modify_*`, `return_*`, `exchange_*`), phải tóm tắt chi tiết và hỏi xác nhận rõ ràng (yes/no) của khách hàng; trả lời bằng tiếng Anh rõ ràng, trung thực.
+  - Quy tắc chuyển đổi:
+    - `tau_tool_to_spec(tool: Tool) -> ToolSpec`: đọc `tool.openai_schema["function"]` (`name`, `description`, `parameters`).
+    - `tau_messages_to_openai(messages: list[Message]) -> list[dict[str, Any]]`: chuyển `SystemMessage` / `UserMessage` / `AssistantMessage` / `ToolMessage` sang format OpenAI chat; nếu `AssistantMessage` có `tool_calls` thì giữ `tool_calls` và đặt `content=""` (hoặc `None` tùy serializer).
+    - `tool_message_to_result_dict(msg: ToolMessage) -> dict[str, Any]`: nếu `msg.error` là `True` hoặc nội dung bắt đầu bằng `"Error:"` → `{"status": "error", "error": msg.content or "tool error"}`; ngược lại → `{"status": "ok", "output": msg.content or ""}`.
+  - Định tuyến & guard per-turn:
+    - Khi nhận `UserMessage`: gọi `PolicyEngine.start_external_turn(...)` — `router` chạy **đúng 1 lần** cho lượt user đó.
+    - Khi nhận `ToolMessage` hoặc `MultiToolMessage`: gọi `PolicyEngine.resume_external_turn(...)` trên `active_turn_state` (nếu `MultiToolMessage`, nối các kết quả tương ứng hoặc resume tuần tự).
+    - Nếu `pre_tool_guard` chặn (`schema` hoặc `unconfirmed_write`), feedback quay lại `agent` bên trong `PolicyEngine` trước khi trả về `Orchestrator`; **tool ghi chưa được khách xác nhận không bao giờ lọt ra `Orchestrator`**.
+    - Nếu trả `AssistantMessage` chứa `tool_calls`: đặt `content=None` (theo `validate_message_format_default` của `tau2`: cấm vừa có `content` vừa có `tool_calls`).
+    - Nếu trả `AssistantMessage` text cho user: đảm bảo `content` không rỗng (`FinalAnswer.status == "failed"` và `answer == ""` → trả thông báo xin lỗi an toàn để không vi phạm `Orchestrator`, nhưng giữ nguyên `status="failed"` + `error` trong `TraceRecord`), xóa `active_turn_state = None`, tăng `turn_index += 1`.
+  - Hỗ trợ `set_seed(seed)` (dùng `random.Random(seed)` cho `routing_mode="random"`).
+  - Bọc gọi async an toàn khi chạy trong thread hoặc khi event loop đang chạy (`_run_async`), và `src/telemetry.py` (`append_trace`) dùng `threading.Lock` khi ghi JSONL.
+- Factory & đăng ký:
+  - `create_tau_policy_agent(tools: list[Tool], domain_policy: str, **kwargs: Any) -> TauPolicyAgent`
+  - `register_tau_policy_agent(name: str = "mcp_ops_policy_agent") -> str` (idempotent: không lỗi nếu đã đăng ký).
+
+---
+
+## 17. `data/fetch_tau2.py`, `eval/splits.py`, `eval/run_tau_eval.py` (Tuần 3)
+
+- **`data/fetch_tau2.py`:** CLI (`uv run python -m data.fetch_tau2`) clone `config.TAU2_BENCH_REPO` vào `data/raw/tau2-bench`, checkout `config.TAU2_BENCH_COMMIT`, xác nhận `LICENSE` và `data/tau2/domains/retail/{db.json,policy.md,tasks.json,split_tasks.json}` tồn tại, in số task và commit SHA. Thiếu `git` / lỗi mạng → thoát mã ≠ 0 với thông báo rõ.
+- **`eval/splits.py`:**
+  - `build_retail_splits(all_task_ids: Sequence[str], *, seed: int = config.TAU_SPLIT_SEED, total_tasks: int = config.TAU_TOTAL_TASKS, dev_size: int = config.TAU_DEV_SIZE, test_size: int = config.TAU_TEST_SIZE, pilot_size: int = config.TAU_PILOT_SIZE) -> dict[TauSplit, list[str]]`:
+    - Sắp xếp tăng dần `all_task_ids` (theo số nguyên nếu tất cả là chữ số, ngược lại theo chuỗi) trước khi shuffle với `random.Random(seed)` → chọn `total_tasks = 50` task, tách cứng `dev` (`15`), `test` (`35`), và `pilot = dev[:5]`.
+    - Bất biến: `dev ∩ test == ∅`, `len(dev) == 15`, `len(test) == 35`, `pilot ⊂ dev`, `len(pilot) == 5`.
+  - `get_split_task_ids(split: TauSplit, *, task_split_name: str = config.TAU_TASK_SPLIT) -> list[str]`.
+- **`eval/run_tau_eval.py`:**
+  - CLI (`uv run python -m eval.run_tau_eval`):
+    - `--split`: `pilot | dev | test` (mặc định `pilot`)
+    - `--modes`: danh sách `RoutingMode` cách nhau bằng dấu phẩy (mặc định `always_small,always_strong,adaptive`)
+    - `--num-trials`: số trial mỗi task (mặc định `1`)
+    - `--max-concurrency`: mặc định `1` (Ollama 1 GPU)
+    - `--small-model`, `--strong-model`, `--user-llm` (mặc định từ `config.TAU_*`)
+    - `--output-dir` (mặc định `config.TAU_EVAL_DIR`), `--trace-path` (mặc định `config.TRACES_PATH`), `--no-resume`
+  - Thiết lập `os.environ["TAU2_DATA_DIR"] = str(config.TAU2_DATA_DIR)` và `os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")`; nếu thiếu dữ liệu retail → báo lỗi rõ ràng kèm lệnh `uv run python -m data.fetch_tau2` và thoát mã ≠ 0.
+  - `UserSimulator` dùng `llm_args={"temperature": 0.0, "api_base": config.OLLAMA_BASE_URL, "think": False, "num_ctx": config.OLLAMA_NUM_CTX}` khi model bắt đầu bằng `"ollama"` (tắt thinking của `qwen3` qua LiteLLM).
+  - Mỗi `(task_id, routing_mode, trial)` chạy `Orchestrator` + `evaluate_simulation(..., evaluation_type=EvaluationType.ALL)` trong `asyncio.Semaphore(max_concurrency)`, trích `reward` và `reward_info.db_check.db_match`, tổng hợp số liệu từ `TraceRecord` khớp `(task_id, routing_mode, trial)` trong `trace_path`, ghi ngay 1 dòng `TauTaskRunRecord` vào `<output_dir>/<split>_runs.jsonl` (checkpoint resume bỏ qua bộ ba đã có).
+  - Công thức `TauModeSummary`: với mỗi task $i$ có $n$ trial và $c_i$ lần pass (`reward >= 1.0 - 1e-9`), $\text{pass}^1 = \frac{1}{M}\sum_i \frac{c_i}{n}$ và $\text{pass}^k = \frac{1}{M}\sum_i \frac{\binom{c_i}{k}}{\binom{n}{k}}$ ($k = \text{num\_trials}$). Ghi `<output_dir>/<split>_summary.json` và in bảng `rich` (cấm `print()`).
+
+---
+
+## 18. DoD Tuần 3 (PLAN §7 + commit `683320f`)
+> `tau_agent.py` cắm Core Policy Engine vào `tau2-bench` (`retail`), khóa split 50 task (15 dev / 35 test + 5 pilot ⊂ dev). Chạy thành công pilot 5 task trên Ollama local (`qwen3:4b` + `qwen3:14b`, `UserSimulator = qwen3:14b`) với chấm điểm DB hash thật, ghi đủ trace token/latency/escalated/guard, và kiểm tra sanity `always_strong` vs `always_small` cùng dự toán thời gian chạy Tuần 4–5.

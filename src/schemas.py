@@ -34,6 +34,7 @@ LawCode = Literal["CDC", "D7962", "D6523"]
 RoutingMode = Literal["always_small", "always_strong", "random", "adaptive", "cascade"]
 ModelTier = Literal["small", "strong"]
 Track = Literal["A", "B"]
+TauSplit = Literal["pilot", "dev", "test"]
 
 CHUNK_ID_PATTERN = r"^(CDC|D7962|D6523)-art[0-9]+(-[A-Z])?$"
 """e.g. CDC-art49, CDC-art54-A, D7962-art5, D6523-art4."""
@@ -253,3 +254,53 @@ class State(_Model):
     final: FinalAnswer | None = None
     trace: TraceRecord | None = None
     started_at_ms: float = 0.0
+
+
+# ====================================================================== Week 3: Track A Evaluation
+
+
+class TauTaskRunRecord(_Model):
+    """One completed (task_id, routing_mode, trial) line in `<split>_runs.jsonl`."""
+
+    task_id: str
+    split: TauSplit
+    routing_mode: RoutingMode
+    trial: int
+    reward: float
+    db_match: bool | None = None
+    termination_reason: str
+    n_turns: int = 0
+    n_llm_calls: int = 0
+    n_strong_calls: int = 0
+    n_escalations: int = 0
+    n_tool_calls: int = 0
+    n_guard_blocks: int = 0
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    wall_time_s: float = 0.0
+    p50_turn_latency_ms: float = 0.0
+    p95_turn_latency_ms: float = 0.0
+    status: Literal["ok", "error"]
+    error: str | None = None
+    timestamp: str
+
+
+class TauModeSummary(_Model):
+    """Aggregated Track A evaluation summary for one routing mode."""
+
+    routing_mode: RoutingMode
+    split: TauSplit
+    num_tasks: int
+    num_trials: int
+    pass_at_1: float
+    pass_at_k: float
+    db_match_rate: float
+    mean_tokens_per_task: float
+    strong_call_ratio: float
+    escalation_rate: float
+    guard_block_rate: float
+    mean_wall_time_s: float
+    p50_turn_latency_ms: float
+    p95_turn_latency_ms: float
+    error_count: int

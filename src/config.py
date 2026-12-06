@@ -147,3 +147,26 @@ WRITE_TOOL_PREFIXES: tuple[str, ...] = (
     "exchange_",
     "submit_refund_ticket",
 )
+
+# --------------------------------------------------------------------------- Week 3: Track A
+TAU2_BENCH_REPO: str = "https://github.com/sierra-research/tau2-bench.git"
+TAU2_BENCH_COMMIT: str = "65e418bb7cea9cbf546811ac9ec96e7f4468e6c4"
+TAU2_DATA_DIR: Path = _path_env("TAU2_DATA_DIR", "data/raw/tau2-bench/data")
+TAU_DOMAIN: str = "retail"
+TAU_TASK_SPLIT: str = "base"
+
+TAU_SMALL_MODEL: str = os.environ.get("TAU_SMALL_MODEL", "qwen3:4b")
+TAU_STRONG_MODEL: str = os.environ.get("TAU_STRONG_MODEL", "qwen3:14b")
+TAU_USER_LLM: str = os.environ.get("TAU_USER_LLM", "ollama_chat/qwen3:14b")
+
+TAU_MAX_STEPS_PER_TURN: int = _positive_int_env("TAU_MAX_STEPS_PER_TURN", "12")
+TAU_MAX_LLM_CALLS_PER_TURN: int = _positive_int_env("TAU_MAX_LLM_CALLS_PER_TURN", "16")
+TAU_ORCHESTRATOR_MAX_STEPS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_STEPS", "50")
+TAU_ORCHESTRATOR_MAX_ERRORS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_ERRORS", "10")
+
+TAU_TOTAL_TASKS: int = 50
+TAU_DEV_SIZE: int = 15
+TAU_TEST_SIZE: int = 35
+TAU_PILOT_SIZE: int = 5
+TAU_SPLIT_SEED: int = 42
+TAU_EVAL_DIR: Path = _path_env("TAU_EVAL_DIR", "logs/tau_eval")

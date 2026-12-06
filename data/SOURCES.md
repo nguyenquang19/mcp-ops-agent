@@ -43,3 +43,12 @@ Each `.jsonl` file contains UTF-8 `LawChunk` records (1 article per chunk, valid
 - **Built (UTC ISO-8601):** `2026-12-05T10:18:43Z`
 - **Row counts:** `orders`: 99,441 · `order_items`: 112,650 · `order_payments`: 103,886 · `order_reviews`: 99,224 · `customers`: 99,441 · `sellers`: 3,095 · `products`: 32,951 · `category_translation`: 71
 - **`ops.db` SHA-256:** `4c5bf974f7bb888204d02201fa5d76be505fbeb2c1e55f35af8de4deb8ea8396`
+
+## Track A — `tau2-bench` Retail Domain (`data/raw/tau2-bench/`, gitignored)
+
+- **Repository:** `https://github.com/sierra-research/tau2-bench`
+- **Pinned commit SHA:** `65e418bb7cea9cbf546811ac9ec96e7f4468e6c4`
+- **License:** MIT License (Copyright © 2025 Sierra Research)
+- **Fetched (UTC ISO-8601):** `2026-12-06T03:23:21Z`
+- **Retail tasks (`split_tasks.json`):** `base` = 114 (`train` = 74, `test` = 40)
+- **Storage note:** Raw benchmark data is gitignored under `data/raw/tau2-bench/` and never committed to this repo; fetch reproducibly with `uv run python -m data.fetch_tau2`.

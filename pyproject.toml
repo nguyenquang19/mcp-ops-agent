@@ -3,7 +3,7 @@ name = "mcp-ops-agent"
 version = "0.1.0"
 description = "Reliable Customer-Ops Agent & Cascading Model Router (MCP stdio, tau2-bench retail + Olist/Brazilian consumer law)"
 readme = "docs/PLAN.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     # FastMCP (mcp.server.fastmcp), stdio, structured tool output. Pinned <2: mcp 2.x
     # renamed FastMCP -> MCPServer and changed APIs; contract is written against v1.
@@ -21,6 +21,7 @@ dependencies = [
     "kaggle>=1.6",            # build_db (Olist download; needs kaggle.json)
     "rich>=13",               # CLI (Week 2)
     "langgraph>=0.2",         # Core Policy Engine (Week 2)
+    "tau2 @ git+https://github.com/sierra-research/tau2-bench.git@65e418bb7cea9cbf546811ac9ec96e7f4468e6c4",  # Track A benchmark (Week 3)
 ]
 
 [dependency-groups]
@@ -47,6 +48,7 @@ markers = [
     "needs_db: requires the real Olist SQLite DB at config.DB_PATH (built by data/build_db.py; needs kaggle.json)",
     "needs_index: requires the Qdrant index at config.QDRANT_PATH and the fastembed model cache (built by `rag_server --build-index`)",
     "network: requires internet access; skipped unless RUN_NETWORK_TESTS=1",
+    "needs_tau2: requires tau2-bench data at config.TAU2_DATA_DIR (fetched by data/fetch_tau2.py)",
 ]
 
 # ---------------------------------------------------------------- ruff
@@ -65,4 +67,4 @@ select = ["E", "F", "W", "I", "B", "UP", "T20"]
 "tests/**" = ["T20"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src", "data"]
+known-first-party = ["src", "data", "eval"]

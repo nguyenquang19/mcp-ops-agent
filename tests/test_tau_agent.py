@@ -6,7 +6,10 @@ import os
 from pathlib import Path
 from typing import Any
 
-# Set before importing `tau2` so `litellm` uses its local cost map offline.
+from src import config
+
+# Set before importing `tau2` so `DATA_DIR` and `litellm` resolve offline/locally.
+os.environ.setdefault("TAU2_DATA_DIR", str(config.TAU2_DATA_DIR))
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 import pytest  # noqa: E402

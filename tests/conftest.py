@@ -17,6 +17,10 @@ import pytest
 
 from src import config as cfg
 
+# Must run before any test imports `tau2` / `litellm`, which bind DATA_DIR at import time.
+os.environ.setdefault("TAU2_DATA_DIR", str(cfg.TAU2_DATA_DIR))
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 
 def _non_empty_dir(p: Path) -> bool:
     return p.is_dir() and any(p.iterdir())

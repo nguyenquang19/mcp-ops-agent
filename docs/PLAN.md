@@ -83,7 +83,7 @@ Xây một lõi agent vận hành đơn hàng (tra cứu, đổi/trả/hủy, tu
 | SQL Guard | `sqlglot` + SQLite `mode=ro` + `set_authorizer` + `set_progress_handler` (chạy trong `asyncio.to_thread`) |
 | RAG | `qdrant-client` (local file) + `rank-bm25` (`snowballstemmer` tiếng Bồ Đào Nha) + RRF (`k=60`) tự viết |
 | Embedding | `fastembed` (model đa ngôn ngữ hỗ trợ tiếng Bồ, chọn từ `list_supported_models()`, tải sẵn lúc build) |
-| LLM | Ollama `qwen3.5:9b` khi dev; 1 cặp API small + strong (bật prompt caching) chốt sau pilot Tuần 3 |
+| LLM | Phương án $0 local trên RTX 5060 Ti 16 GB VRAM (Ollama): `qwen3.5:9b` (dev Track B), cặp cascading **`qwen3:4b`** (small, ~2.5 GB) + **`qwen3:14b`** (strong, ~9.3 GB) cho Tuần 3–5 (nằm đồng thời trong 16 GB VRAM với `num_ctx=16384`) |
 | Observability & UI | `telemetry.py` → `logs/traces.jsonl` + CLI `rich` |
 
 ---
@@ -156,19 +156,19 @@ Xây một lõi agent vận hành đơn hàng (tra cứu, đổi/trả/hủy, tu
 ### Track A — τ²-bench retail
 - Tách tập: **15 task dev** (tinh chỉnh router, prompt, chọn giữa `adaptive` vs `cascade`) · **35 task test** (chỉ chạy 1 lần lúc chốt số, không chỉnh gì sau đó).
 - Chốt số trên test: 4 mode (`always_small`, `always_strong`, `random`, `router_winner`) × `k=3` (420 lượt, chạy song song async có checkpoint resume).
-- User Simulator: Cố định 1 model duy nhất cho mọi mode. Nếu khác model leaderboard của τ², ghi rõ trong bảng là không so sánh trực tiếp điểm tuyệt đối.
-- Metric: `pass^1`, `pass^3`, chi phí USD/task, P50/P95 latency, escalation rate, đường cong Cost–Quality, paired bootstrap 95% CI (`temperature=0`).
-- **Sanity Check:** Kết quả `always_strong` trên dev/test phải tiệm cận mốc đã biết của model đó; lệch bất thường → coi là bug harness, dừng và sửa trước khi công bố.
+- User Simulator: Chạy local trên Ollama, cố định 1 model duy nhất cho mọi mode (vd. `qwen3:14b` hoặc `qwen3.5:9b`). Ghi rõ trong bảng và README là chạy open-weights local trên RTX 5060 Ti 16 GB nên không so sánh trực tiếp điểm tuyệt đối với leaderboard dùng model API thương mại.
+- Metric: `pass^1`, `pass^3`, tổng token & tỷ lệ gọi `strong` (%), P50/P95 latency & thời gian GPU/task, escalation rate, đường cong Latency/Compute–Quality (kèm chi phí quy đổi API serverless tương đương nếu bật bảng giá tham chiếu), paired bootstrap 95% CI (`temperature=0`).
+- **Sanity Check:** Kết quả `always_strong` (`qwen3:14b`) trên dev/test phải vượt rõ rệt `always_small` (`qwen3:4b`) và hợp lý theo độ khó task; lệch hoặc rớt bất thường → coi là bug harness/prompt, dừng và sửa trước khi công bố.
 
 ### Track B — Olist + Luật Brazil (30 câu tiếng Bồ Đào Nha)
 - Cơ cấu: 10 SQL · 8 Luật · 12 Kết hợp (trong đó 6 câu lấy nguyên văn review 1–2 sao thật từ Olist làm input). Chia **10 dev / 20 test**.
 - Đáp án SQL do `compute_gold.py` chạy `gold_sql` sinh ra (LLM không viết đáp án).
 - `retrieval_eval.py` ($0): So sánh Recall@5 và MRR giữa BM25 (Portuguese stemmer), Vector, và Hybrid RRF.
-- `judge.py`: Chỉ chấm faithfulness, dùng model khác họ với model bị test, báo cáo tỷ lệ đồng thuận (Cohen's kappa hoặc % agreement) với 10 mẫu chấm tay.
+- `judge.py`: Chỉ chấm faithfulness, dùng model khác họ với Qwen (vd. Ollama `gemma3:12b` / `llama3.1:8b` hoặc Google AI Studio Free Tier, $0), báo cáo tỷ lệ đồng thuận (Cohen's kappa hoặc % agreement) với 10 mẫu chấm tay.
 - Chạy đối chứng `always_strong` và `router_winner` trên 20 câu test.
 
-### Ngân sách & `docs/FAILURE_ANALYSIS.md`
-- Chạy pilot 5 task τ² ở Tuần 3 để đo token thật (có prompt caching) rồi chốt cặp model + ngân sách mục tiêu $15–$35. Nếu vượt ngưỡng: giảm `k` xuống 2 hoặc đổi sang cặp model rẻ hơn, không giảm 35 task test.
+### Ngân sách ($0 Local Inference) & `docs/FAILURE_ANALYSIS.md`
+- **Chiến lược $0 (đã chốt cho Tuần 3–5):** Chạy toàn bộ bằng Ollama local trên RTX 5060 Ti 16 GB VRAM (`small = qwen3:4b`, `strong = qwen3:14b`, tổng ~11.8 GB VRAM; không cần API key trả phí). Ở Tuần 3 vẫn chạy pilot 5 task τ² để đo token/task, tốc độ xử lý thật (giây/task) và kiểm chứng khoảng cách chất lượng giữa `4b` và `14b` (và có thể giảm `k` xuống 2 nếu tổng thời gian chạy 420 lượt vượt ngưỡng mong muốn, nhưng không giảm 35 task test).
 - `docs/FAILURE_ANALYSIS.md`: Phân loại lỗi theo 7 nhóm (Policy violation · Sai tool/tham số · Ghi chưa xác nhận · SQL logic · Retrieval miss · Routing miss · Hallucination) và mổ xẻ 8–10 ca lỗi thật kèm trích đoạn `traces.jsonl`.
 
 ---

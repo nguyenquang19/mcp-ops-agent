@@ -114,7 +114,8 @@ MCP_CALL_TIMEOUT_S: float = float(os.environ.get("MCP_CALL_TIMEOUT_S", "30.0"))
 
 OLLAMA_BASE_URL: str = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_TIMEOUT_S: float = float(os.environ.get("OLLAMA_TIMEOUT_S", "120.0"))
-OLLAMA_NUM_CTX: int = _positive_int_env("OLLAMA_NUM_CTX", "16384")
+# 8192 lets qwen3:4b (3.9 GB) + qwen3:14b (10.0 GB) co-reside in 16 GB VRAM without GPU swapping.
+OLLAMA_NUM_CTX: int = _positive_int_env("OLLAMA_NUM_CTX", "8192")
 OLLAMA_DEV_MODEL: str = os.environ.get("OLLAMA_DEV_MODEL", "qwen3.5:9b")  # local dev model (Week 2)
 OLLAMA_STRONG_MODEL: str = os.environ.get("OLLAMA_STRONG_MODEL", OLLAMA_DEV_MODEL)
 SMALL_MODEL: str | None = (
@@ -161,7 +162,7 @@ TAU_USER_LLM: str = os.environ.get("TAU_USER_LLM", "ollama_chat/qwen3:14b")
 
 TAU_MAX_STEPS_PER_TURN: int = _positive_int_env("TAU_MAX_STEPS_PER_TURN", "12")
 TAU_MAX_LLM_CALLS_PER_TURN: int = _positive_int_env("TAU_MAX_LLM_CALLS_PER_TURN", "16")
-TAU_ORCHESTRATOR_MAX_STEPS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_STEPS", "50")
+TAU_ORCHESTRATOR_MAX_STEPS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_STEPS", "30")
 TAU_ORCHESTRATOR_MAX_ERRORS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_ERRORS", "10")
 
 TAU_TOTAL_TASKS: int = 50

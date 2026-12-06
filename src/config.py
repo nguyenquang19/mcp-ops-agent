@@ -107,14 +107,23 @@ def _positive_int_env(name: str, default: str) -> int:
     return val
 
 
+def _bool_env(name: str, default: str) -> bool:
+    raw = (os.environ.get(name) or default).strip().lower()
+    if raw in {"true", "1", "yes"}:
+        return True
+    if raw in {"false", "0", "no"}:
+        return False
+    raise ValueError(f"{name}={raw!r} must be a boolean (true/false/1/0/yes/no)")
+
+
 ROUTING_MODE: RoutingMode = _routing_mode_env()  # placeholder; winner chosen on dev in Week 4
 
 MCP_SERVERS_CONFIG: Path = _path_env("MCP_SERVERS_CONFIG", "mcp_servers.yaml")
 MCP_CALL_TIMEOUT_S: float = float(os.environ.get("MCP_CALL_TIMEOUT_S", "30.0"))
 
 OLLAMA_BASE_URL: str = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-OLLAMA_TIMEOUT_S: float = float(os.environ.get("OLLAMA_TIMEOUT_S", "120.0"))
-# 8192 lets qwen3:4b (3.9 GB) + qwen3:14b (10.0 GB) co-reside in 16 GB VRAM without GPU swapping.
+OLLAMA_TIMEOUT_S: float = float(os.environ.get("OLLAMA_TIMEOUT_S", "180.0"))
+# 8192 lets qwen3:4b-instruct (3.9 GB) + qwen3:14b (10.0 GB) co-reside in 16 GB VRAM.
 OLLAMA_NUM_CTX: int = _positive_int_env("OLLAMA_NUM_CTX", "8192")
 OLLAMA_DEV_MODEL: str = os.environ.get("OLLAMA_DEV_MODEL", "qwen3.5:9b")  # local dev model (Week 2)
 OLLAMA_STRONG_MODEL: str = os.environ.get("OLLAMA_STRONG_MODEL", OLLAMA_DEV_MODEL)
@@ -156,8 +165,10 @@ TAU2_DATA_DIR: Path = _path_env("TAU2_DATA_DIR", "data/raw/tau2-bench/data")
 TAU_DOMAIN: str = "retail"
 TAU_TASK_SPLIT: str = "base"
 
-TAU_SMALL_MODEL: str = os.environ.get("TAU_SMALL_MODEL", "qwen3:4b")
+TAU_SMALL_MODEL: str = os.environ.get("TAU_SMALL_MODEL", "qwen3:4b-instruct")
 TAU_STRONG_MODEL: str = os.environ.get("TAU_STRONG_MODEL", "qwen3:14b")
+TAU_SMALL_THINK: bool = _bool_env("TAU_SMALL_THINK", "false")
+TAU_STRONG_THINK: bool = _bool_env("TAU_STRONG_THINK", "true")
 TAU_USER_LLM: str = os.environ.get("TAU_USER_LLM", "ollama_chat/qwen3:14b")
 
 TAU_MAX_STEPS_PER_TURN: int = _positive_int_env("TAU_MAX_STEPS_PER_TURN", "12")

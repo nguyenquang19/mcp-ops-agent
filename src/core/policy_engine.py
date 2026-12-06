@@ -185,10 +185,15 @@ class OllamaLLMClient:
         base_url: str | None = None,
         timeout_s: float | None = None,
         client: httpx.AsyncClient | None = None,
+        *,
+        think: bool | None = False,
+        think_by_model: dict[str, bool | None] | None = None,
     ) -> None:
         self.base_url = (base_url or config.OLLAMA_BASE_URL).rstrip("/")
         self.timeout_s = timeout_s if timeout_s is not None else config.OLLAMA_TIMEOUT_S
         self._client = client
+        self.think: bool | None = think
+        self.think_by_model: dict[str, bool | None] = dict(think_by_model or {})
 
     async def complete(
         self,
@@ -202,9 +207,11 @@ class OllamaLLMClient:
             "model": model,
             "messages": _format_messages_for_ollama(messages),
             "stream": False,
-            "think": False,
             "options": {"temperature": temperature, "num_ctx": config.OLLAMA_NUM_CTX},
         }
+        use_think = self.think_by_model.get(model, self.think)
+        if use_think is not None:
+            payload["think"] = use_think
         if tools:
             payload["tools"] = [
                 {

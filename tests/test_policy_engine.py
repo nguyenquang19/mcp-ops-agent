@@ -232,6 +232,37 @@ class TestOllamaLLMClient:
             with pytest.raises(RuntimeError, match="connection error"):
                 await client.complete([{"role": "user", "content": "oi"}], model="qwen3.5:9b")
 
+    async def test_per_model_think_control_and_none_omission(self) -> None:
+        captured_payloads: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            payload = json.loads(request.content.decode("utf-8"))
+            captured_payloads.append(payload)
+            return httpx.Response(
+                200,
+                json={
+                    "model": payload["model"],
+                    "message": {"role": "assistant", "content": "ok", "thinking": "chain"},
+                    "prompt_eval_count": 20,
+                    "eval_count": 10,
+                },
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+            client = OllamaLLMClient(
+                base_url="http://localhost:11434",
+                client=http_client,
+                think=False,
+                think_by_model={"qwen3:14b": True, "qwen2.5:3b": None},
+            )
+            await client.complete([{"role": "user", "content": "hi"}], model="qwen3:14b")
+            await client.complete([{"role": "user", "content": "hi"}], model="qwen2.5:3b")
+            await client.complete([{"role": "user", "content": "hi"}], model="qwen3:4b-instruct")
+
+        assert captured_payloads[0]["think"] is True
+        assert "think" not in captured_payloads[1]
+        assert captured_payloads[2]["think"] is False
+
 
 class TestPolicyEngine:
     async def test_sql_error_retry_then_rag_citation_ok(self) -> None:

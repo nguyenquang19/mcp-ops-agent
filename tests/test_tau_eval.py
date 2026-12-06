@@ -652,6 +652,8 @@ def test_end_to_end_mocked_run_and_resume(fake_env):
 
     summary = json.loads(rte.summary_path(fake_env.out, "pilot").read_text(encoding="utf-8"))
     assert summary["split"] == "pilot" and set(summary["modes"]) == {"always_small", "adaptive"}
+    assert summary["config"]["small_think"] == config.TAU_SMALL_THINK
+    assert summary["config"]["strong_think"] == config.TAU_STRONG_THINK
     assert summary["modes"]["adaptive"]["pass_at_1"] == pytest.approx(1.0)
 
     # resume: nothing is re-run, traces are not double counted, summary unchanged
@@ -738,3 +740,16 @@ def test_render_summary_has_no_stdout_prints(fake_env, capsys):
 
 def test_math_comb_sanity():
     assert math.comb(4, 2) == 6
+
+
+def test_parser_think_flags():
+    p = rte.build_parser()
+    defaults = p.parse_args([])
+    assert defaults.small_think is None
+    assert defaults.strong_think is None
+    on = p.parse_args(["--small-think", "--no-strong-think"])
+    assert on.small_think is True
+    assert on.strong_think is False
+    off = p.parse_args(["--no-small-think", "--strong-think"])
+    assert off.small_think is False
+    assert off.strong_think is True

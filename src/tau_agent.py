@@ -204,6 +204,8 @@ class TauPolicyAgent(HalfDuplexAgent[TauAgentState]):
         routing_mode: RoutingMode = config.ROUTING_MODE,
         small_model: str | None = None,
         strong_model: str | None = None,
+        small_think: bool | None = None,
+        strong_think: bool | None = None,
         llm_client: LLMClient | None = None,
         trace_path: Path | None = None,
         task_id: str = "tau2",
@@ -227,12 +229,33 @@ class TauPolicyAgent(HalfDuplexAgent[TauAgentState]):
         self._tool_specs: list[ToolSpec] = [tau_tool_to_spec(t) for t in tools]
         self._system_prompt: str = build_tau_system_prompt(domain_policy)
         self._rng: random.Random | None = random.Random(seed) if seed is not None else None
-        self._llm_client: LLMClient = (
-            llm_client if llm_client is not None else OllamaLLMClient()
-        )
 
         resolved_small = small_model or config.SMALL_MODEL or config.TAU_SMALL_MODEL
         resolved_strong = strong_model or config.STRONG_MODEL or config.TAU_STRONG_MODEL
+        resolved_small_think = config.TAU_SMALL_THINK if small_think is None else small_think
+        resolved_strong_think = config.TAU_STRONG_THINK if strong_think is None else strong_think
+        self.small_model: str = resolved_small
+        self.strong_model: str = resolved_strong
+        self.small_think: bool = resolved_small_think
+        self.strong_think: bool = resolved_strong_think
+
+        if llm_client is not None:
+            self._llm_client: LLMClient = llm_client
+        else:
+            if resolved_small == resolved_strong:
+                same_think = (
+                    resolved_small_think
+                    if routing_mode == "always_small"
+                    else resolved_strong_think
+                )
+                think_map: dict[str, bool | None] = {resolved_small: same_think}
+            else:
+                think_map = {
+                    resolved_small: resolved_small_think,
+                    resolved_strong: resolved_strong_think,
+                }
+            self._llm_client = OllamaLLMClient(think=False, think_by_model=think_map)
+
         self._engine = PolicyEngine(
             self._llm_client,
             _DeferredToolExecutor(),
@@ -438,6 +461,8 @@ _ALLOWED_FACTORY_KWARGS = frozenset(
         "routing_mode",
         "small_model",
         "strong_model",
+        "small_think",
+        "strong_think",
         "llm_client",
         "trace_path",
         "task_id",

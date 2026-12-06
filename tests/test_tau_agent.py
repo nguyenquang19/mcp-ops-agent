@@ -567,6 +567,38 @@ class TestTauPolicyAgentOffline:
         assert msg.content == "All good."
         assert state.turn_index == 1
 
+    def test_tau_policy_agent_configures_per_model_think(self, tmp_path: Path) -> None:
+        from src.core.policy_engine import OllamaLLMClient
+
+        agent = TauPolicyAgent(
+            tools=_make_sample_tau_tools(),
+            domain_policy="Policy",
+            routing_mode="adaptive",
+            small_model="qwen2.5:3b",
+            strong_model="qwen3:14b",
+            small_think=False,
+            strong_think=True,
+            trace_path=tmp_path / "think.jsonl",
+        )
+        assert isinstance(agent._llm_client, OllamaLLMClient)
+        assert agent._llm_client.think_by_model == {
+            "qwen2.5:3b": False,
+            "qwen3:14b": True,
+        }
+
+        same_small = create_tau_policy_agent(
+            tools=_make_sample_tau_tools(),
+            domain_policy="Policy",
+            routing_mode="always_small",
+            small_model="qwen3:14b",
+            strong_model="qwen3:14b",
+            small_think=False,
+            strong_think=True,
+            trace_path=tmp_path / "same_small.jsonl",
+        )
+        assert isinstance(same_small._llm_client, OllamaLLMClient)
+        assert same_small._llm_client.think_by_model == {"qwen3:14b": False}
+
 
 @pytest.mark.needs_tau2
 def test_retail_orchestrator_run_simulation_smoke(tmp_path: Path) -> None:

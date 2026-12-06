@@ -83,7 +83,7 @@ Xây một lõi agent vận hành đơn hàng (tra cứu, đổi/trả/hủy, tu
 | SQL Guard | `sqlglot` + SQLite `mode=ro` + `set_authorizer` + `set_progress_handler` (chạy trong `asyncio.to_thread`) |
 | RAG | `qdrant-client` (local file) + `rank-bm25` (`snowballstemmer` tiếng Bồ Đào Nha) + RRF (`k=60`) tự viết |
 | Embedding | `fastembed` (model đa ngôn ngữ hỗ trợ tiếng Bồ, chọn từ `list_supported_models()`, tải sẵn lúc build) |
-| LLM | Phương án $0 local trên RTX 5060 Ti 16 GB VRAM (Ollama): `qwen3.5:9b` (dev Track B), cặp cascading **`qwen3:4b`** (small, ~2.5 GB) + **`qwen3:14b`** (strong, ~9.3 GB) cho Tuần 3–5 (nằm đồng thời trong 16 GB VRAM với `num_ctx=16384`) |
+| LLM | Phương án $0 local trên RTX 5060 Ti 16 GB VRAM (Ollama): `qwen3.5:9b` (dev Track B), cặp cascading **`qwen3:4b-instruct`** (small, `think=False`, ~3.9 GB VRAM) + **`qwen3:14b`** (strong, `think=True`, ~10.0 GB VRAM) cho Tuần 3–5 (tổng 13.9 GB, nằm đồng thời trong 16 GB VRAM với `num_ctx=8192`) |
 | Observability & UI | `telemetry.py` → `logs/traces.jsonl` + CLI `rich` |
 
 ---
@@ -158,7 +158,7 @@ Xây một lõi agent vận hành đơn hàng (tra cứu, đổi/trả/hủy, tu
 - Chốt số trên test: 4 mode (`always_small`, `always_strong`, `random`, `router_winner`) × `k=3` (420 lượt, chạy song song async có checkpoint resume).
 - User Simulator: Chạy local trên Ollama, cố định 1 model duy nhất cho mọi mode (vd. `qwen3:14b` hoặc `qwen3.5:9b`). Ghi rõ trong bảng và README là chạy open-weights local trên RTX 5060 Ti 16 GB nên không so sánh trực tiếp điểm tuyệt đối với leaderboard dùng model API thương mại.
 - Metric: `pass^1`, `pass^3`, tổng token & tỷ lệ gọi `strong` (%), P50/P95 latency & thời gian GPU/task, escalation rate, đường cong Latency/Compute–Quality (kèm chi phí quy đổi API serverless tương đương nếu bật bảng giá tham chiếu), paired bootstrap 95% CI (`temperature=0`).
-- **Sanity Check:** Kết quả `always_strong` (`qwen3:14b`) trên dev/test phải vượt rõ rệt `always_small` (`qwen3:4b`) và hợp lý theo độ khó task; lệch hoặc rớt bất thường → coi là bug harness/prompt, dừng và sửa trước khi công bố.
+- **Sanity Check:** Kết quả `always_strong` (`qwen3:14b`, `think=True`) trên dev/test phải vượt rõ rệt `always_small` (`qwen3:4b-instruct`, `think=False`) và hợp lý theo độ khó task; lệch hoặc rớt bất thường → coi là bug harness/prompt, dừng và sửa trước khi công bố.
 
 ### Track B — Olist + Luật Brazil (30 câu tiếng Bồ Đào Nha)
 - Cơ cấu: 10 SQL · 8 Luật · 12 Kết hợp (trong đó 6 câu lấy nguyên văn review 1–2 sao thật từ Olist làm input). Chia **10 dev / 20 test**.
@@ -168,7 +168,7 @@ Xây một lõi agent vận hành đơn hàng (tra cứu, đổi/trả/hủy, tu
 - Chạy đối chứng `always_strong` và `router_winner` trên 20 câu test.
 
 ### Ngân sách ($0 Local Inference) & `docs/FAILURE_ANALYSIS.md`
-- **Chiến lược $0 (đã chốt cho Tuần 3–5):** Chạy toàn bộ bằng Ollama local trên RTX 5060 Ti 16 GB VRAM (`small = qwen3:4b`, `strong = qwen3:14b`, tổng ~11.8 GB VRAM; không cần API key trả phí). Ở Tuần 3 vẫn chạy pilot 5 task τ² để đo token/task, tốc độ xử lý thật (giây/task) và kiểm chứng khoảng cách chất lượng giữa `4b` và `14b` (và có thể giảm `k` xuống 2 nếu tổng thời gian chạy 420 lượt vượt ngưỡng mong muốn, nhưng không giảm 35 task test).
+- **Chiến lược $0 (đã chốt cho Tuần 3–5):** Chạy toàn bộ bằng Ollama local trên RTX 5060 Ti 16 GB VRAM (`small = qwen3:4b-instruct` tắt `<think>`, `strong = qwen3:14b` bật `<think>`, tổng ~13.9 GB VRAM tại `num_ctx=8192`; không cần API key trả phí). Ở Tuần 3 vẫn chạy pilot 5 task τ² để đo token/task, tốc độ xử lý thật (giây/task) và kiểm chứng khoảng cách chất lượng giữa `4b-instruct` và `14b (think=True)` (và có thể giảm `k` xuống 2 nếu tổng thời gian chạy 420 lượt vượt ngưỡng mong muốn, nhưng không giảm 35 task test).
 - `docs/FAILURE_ANALYSIS.md`: Phân loại lỗi theo 7 nhóm (Policy violation · Sai tool/tham số · Ghi chưa xác nhận · SQL logic · Retrieval miss · Routing miss · Hallucination) và mổ xẻ 8–10 ca lỗi thật kèm trích đoạn `traces.jsonl`.
 
 ---

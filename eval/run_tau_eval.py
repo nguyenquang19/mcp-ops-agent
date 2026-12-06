@@ -296,12 +296,16 @@ class RunContext:
         split: TauSplit,
         small_model: str | None,
         strong_model: str | None,
+        small_think: bool | None = None,
+        strong_think: bool | None = None,
         user_llm: str,
         trace_path: Path,
     ) -> None:
         self.split = split
         self.small_model = small_model
         self.strong_model = strong_model
+        self.small_think = small_think
+        self.strong_think = strong_think
         self.user_llm = user_llm
         self.trace_path = trace_path
 
@@ -413,6 +417,8 @@ def execute_simulation(task: Any, mode: RoutingMode, trial: int, ctx: RunContext
         routing_mode=mode,
         small_model=ctx.small_model,
         strong_model=ctx.strong_model,
+        small_think=ctx.small_think,
+        strong_think=ctx.strong_think,
         trace_path=ctx.trace_path,
         task_id=task_id,
         trial=trial,
@@ -531,6 +537,8 @@ async def run_tau_eval(
     max_concurrency: int = 1,
     small_model: str | None = None,
     strong_model: str | None = None,
+    small_think: bool | None = None,
+    strong_think: bool | None = None,
     user_llm: str = config.TAU_USER_LLM,
     output_dir: Path = config.TAU_EVAL_DIR,
     trace_path: Path = config.TRACES_PATH,
@@ -550,10 +558,16 @@ async def run_tau_eval(
     done = completed_triples(existing)
 
     tasks = load_split_tasks(split)
+    resolved_small = small_model or config.SMALL_MODEL or config.TAU_SMALL_MODEL
+    resolved_strong = strong_model or config.STRONG_MODEL or config.TAU_STRONG_MODEL
+    resolved_small_think = config.TAU_SMALL_THINK if small_think is None else small_think
+    resolved_strong_think = config.TAU_STRONG_THINK if strong_think is None else strong_think
     ctx = RunContext(
         split=split,
         small_model=small_model,
         strong_model=strong_model,
+        small_think=small_think,
+        strong_think=strong_think,
         user_llm=user_llm,
         trace_path=trace_path,
     )
@@ -601,6 +615,13 @@ async def run_tau_eval(
                 "split": split,
                 "num_trials": num_trials,
                 "task_ids": [str(t.id) for t in tasks],
+                "config": {
+                    "small_model": resolved_small,
+                    "strong_model": resolved_strong,
+                    "small_think": resolved_small_think,
+                    "strong_think": resolved_strong_think,
+                    "user_llm": user_llm,
+                },
                 "modes": {s.routing_mode: s.model_dump() for s in summaries},
             },
             indent=2,
@@ -622,6 +643,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-concurrency", type=int, default=1)
     p.add_argument("--small-model", default=None)
     p.add_argument("--strong-model", default=None)
+    p.add_argument(
+        "--small-think",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="enable/disable Ollama thinking for the small model",
+    )
+    p.add_argument(
+        "--strong-think",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="enable/disable Ollama thinking for the strong model",
+    )
     p.add_argument("--user-llm", default=config.TAU_USER_LLM)
     p.add_argument("--output-dir", type=Path, default=config.TAU_EVAL_DIR)
     p.add_argument("--trace-path", type=Path, default=config.TRACES_PATH)
@@ -644,6 +677,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_concurrency=args.max_concurrency,
                 small_model=args.small_model,
                 strong_model=args.strong_model,
+                small_think=args.small_think,
+                strong_think=args.strong_think,
                 user_llm=args.user_llm,
                 output_dir=args.output_dir,
                 trace_path=args.trace_path,

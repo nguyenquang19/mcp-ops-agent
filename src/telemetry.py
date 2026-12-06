@@ -8,6 +8,7 @@ Rules (see CLAUDE.md):
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,9 @@ from src import config
 from src.schemas import LLMCallRecord, RouteFeatures, State, TraceRecord
 
 TOKENS_PER_MILLION: float = 1_000_000.0
+
+# Serializes JSONL appends across threads (tau2 runs simulations in worker threads).
+_APPEND_LOCK = threading.Lock()
 
 
 def compute_cost_usd(
@@ -101,9 +105,11 @@ def build_trace_record(
 def append_trace(record: TraceRecord, path: Path | None = None) -> Path:
     """Append one `TraceRecord` as a single UTF-8 JSONL line and return the target path."""
     target = config.TRACES_PATH if path is None else Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("a", encoding="utf-8") as fh:
-        fh.write(record.model_dump_json() + "\n")
+    line = record.model_dump_json() + "\n"
+    with _APPEND_LOCK:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(line)
     return target
 
 

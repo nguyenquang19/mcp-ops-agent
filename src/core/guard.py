@@ -17,7 +17,9 @@ _ASSISTANT_CONFIRM_RE = re.compile(
 
 _AFFIRMATIVE_RE = re.compile(
     r"\b(?:sim|confirmo|pode(?:\s+prosseguir)?|prosseguir|ok|de\s+acordo|autorizo|"
-    r"yes|confirm(?:ed)?|go\s+ahead|proceed|sure|approved)\b",
+    r"yes|confirm(?:ed)?|go\s+ahead|proceed|sure|approved|"
+    # Natural English confirmations (Track A / tau2 user simulator).
+    r"okay|yeah|yep|absolutely|please\s+do|that['’]?s\s+right|that\s+is\s+right)\b",
     re.IGNORECASE,
 )
 

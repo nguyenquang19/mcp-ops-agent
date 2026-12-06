@@ -9,7 +9,12 @@ import httpx
 import pytest
 
 from src import config
-from src.core.policy_engine import OllamaLLMClient, PolicyEngine, resolve_model
+from src.core.policy_engine import (
+    OllamaLLMClient,
+    PolicyEngine,
+    _strip_think_tags,
+    resolve_model,
+)
 from src.schemas import (
     LLMResponse,
     RouteFeatures,
@@ -637,3 +642,228 @@ class TestPolicyEngine:
         assert state.final is not None and state.final.status == "ok"
         assert state.retries_small == 1
         assert state.steps == 2
+
+
+class TestThinkTagStripping:
+    def test_strip_think_tags_variants(self) -> None:
+        assert _strip_think_tags(None) is None
+        assert _strip_think_tags("Plain answer.") == "Plain answer."
+        assert (
+            _strip_think_tags("<think>secret reasoning</think>\nFinal answer.")
+            == "Final answer."
+        )
+        assert (
+            _strip_think_tags("stray reasoning without opening tag</think>\nClean reply.")
+            == "Clean reply."
+        )
+        assert _strip_think_tags("<think>unclosed reasoning") == ""
+
+    async def test_ollama_client_strips_stray_think_prefix(self) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "model": "qwen3:4b",
+                    "message": {
+                        "role": "assistant",
+                        "content": "Let me think silently...</think>\nYour order #W123 is pending.",
+                    },
+                    "prompt_eval_count": 40,
+                    "eval_count": 15,
+                },
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+            client = OllamaLLMClient(base_url="http://localhost:11434", client=http_client)
+            resp = await client.complete([{"role": "user", "content": "status?"}], model="qwen3:4b")
+
+        assert resp.content == "Your order #W123 is pending."
+        assert "</think>" not in (resp.content or "")
+
+
+class TestPolicyEngineExternalDeferral:
+    async def test_defer_pauses_after_guard_and_resumes_without_rerouting(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from src.core import policy_engine as pe_mod
+
+        route_calls = 0
+        orig_route = pe_mod.route_turn
+
+        def counting_route(*args: Any, **kwargs: Any) -> Any:
+            nonlocal route_calls
+            route_calls += 1
+            return orig_route(*args, **kwargs)
+
+        monkeypatch.setattr(pe_mod, "route_turn", counting_route)
+
+        written: list[TraceRecord] = []
+        llm = ScriptedLLM(
+            [
+                LLMResponse(
+                    model="small-m",
+                    tool_calls=[
+                        ToolCall(
+                            id="ext_1",
+                            name="run_readonly_sql",
+                            arguments={"query": "SELECT 1"},
+                        )
+                    ],
+                    usage=TokenUsage(input_tokens=10, output_tokens=5),
+                ),
+                LLMResponse(
+                    model="small-m",
+                    content="Done with external result.",
+                    usage=TokenUsage(input_tokens=20, output_tokens=8),
+                ),
+            ]
+        )
+
+        async def should_not_run(_name: str, _args: dict[str, Any]) -> dict[str, Any]:
+            raise AssertionError(
+                "internal ToolExecutor must not run when defer_tool_execution=True"
+            )
+
+        tools = ScriptedTools(should_not_run)
+        engine = PolicyEngine(
+            llm,
+            tools,
+            _sample_tools(),
+            small_model="small-m",
+            strong_model="strong-m",
+            trace_builder=_dummy_trace_builder,
+            trace_writer=written.append,
+            defer_tool_execution=True,
+        )
+
+        paused = await engine.start_external_turn(
+            [{"role": "user", "content": "Check my order"}],
+            task_id="task_1",
+            turn_index=0,
+            routing_mode="adaptive",
+        )
+        assert route_calls == 1
+        assert paused.pending_tool_call is not None
+        assert paused.pending_tool_call.id == "ext_1"
+        assert paused.pending_tool_call.name == "run_readonly_sql"
+        assert paused.guard_decision is not None and paused.guard_decision.status == "ok"
+        assert paused.final is None
+        assert paused.trace is None
+        assert written == []
+        assert tools.invocations == []
+
+        finished = await engine.resume_external_turn(
+            paused,
+            paused.pending_tool_call,
+            {"status": "ok", "output": "1"},
+        )
+        assert route_calls == 1  # router did NOT re-run on resume
+        assert finished.pending_tool_call is None
+        assert finished.final is not None and finished.final.status == "ok"
+        assert finished.final.answer == "Done with external result."
+        assert finished.steps == 1
+        assert finished.tool_calls == ["run_readonly_sql"]
+        assert len(written) == 1
+        assert written[0].task_id == "task_1"
+        assert written[0].steps == 1
+        assert written[0].tool_calls == ["run_readonly_sql"]
+        assert tools.invocations == []
+
+    async def test_defer_blocks_unconfirmed_write_internally(self) -> None:
+        written: list[TraceRecord] = []
+        llm = ScriptedLLM(
+            [
+                LLMResponse(
+                    model="strong-m",
+                    tool_calls=[
+                        ToolCall(id="w1", name="cancel_order", arguments={"order_id": "#W999"})
+                    ],
+                ),
+                LLMResponse(
+                    model="strong-m",
+                    content="Please confirm if you want me to cancel order #W999.",
+                ),
+            ]
+        )
+        engine = PolicyEngine(
+            llm,
+            None,
+            _sample_tools(),
+            small_model="small-m",
+            strong_model="strong-m",
+            trace_builder=_dummy_trace_builder,
+            trace_writer=written.append,
+            defer_tool_execution=True,
+        )
+        state = await engine.start_external_turn(
+            [{"role": "user", "content": "Cancel my order #W999"}],
+            task_id="task_write",
+            routing_mode="adaptive",
+        )
+        assert state.pending_tool_call is None
+        assert state.final is not None and state.final.status == "ok"
+        assert "confirm" in state.final.answer.lower()
+        assert len(state.guard_blocks) == 1
+        assert state.guard_blocks[0].rule == "unconfirmed_write"
+        assert state.steps == 0
+        assert len(written) == 1
+
+    async def test_defer_tool_error_retries_then_escalates_on_resume(self) -> None:
+        written: list[TraceRecord] = []
+        llm = ScriptedLLM(
+            [
+                LLMResponse(
+                    model="small-m",
+                    tool_calls=[
+                        ToolCall(id="c1", name="run_readonly_sql", arguments={"query": "SELECT 1"})
+                    ],
+                ),
+                LLMResponse(
+                    model="small-m",
+                    tool_calls=[
+                        ToolCall(id="c2", name="run_readonly_sql", arguments={"query": "SELECT 2"})
+                    ],
+                ),
+                LLMResponse(
+                    model="strong-m",
+                    content="Resolved after escalation.",
+                ),
+            ]
+        )
+        engine = PolicyEngine(
+            llm,
+            None,
+            _sample_tools(),
+            small_model="small-m",
+            strong_model="strong-m",
+            trace_builder=_dummy_trace_builder,
+            trace_writer=written.append,
+            defer_tool_execution=True,
+        )
+        s1 = await engine.start_external_turn(
+            [{"role": "user", "content": "Hello"}],
+            task_id="task_esc",
+            routing_mode="cascade",
+        )
+        assert s1.tier == "small"
+        assert s1.pending_tool_call is not None and s1.pending_tool_call.id == "c1"
+
+        s2 = await engine.resume_external_turn(
+            s1, s1.pending_tool_call, {"status": "error", "error": "Error: bad query 1"}
+        )
+        assert s2.retries_small == 1
+        assert s2.escalated is False
+        assert s2.tier == "small"
+        assert s2.pending_tool_call is not None and s2.pending_tool_call.id == "c2"
+
+        s3 = await engine.resume_external_turn(
+            s2, s2.pending_tool_call, {"status": "error", "error": "Error: bad query 2"}
+        )
+        assert s3.escalated is True
+        assert s3.tier == "strong"
+        assert s3.final is not None and s3.final.status == "ok"
+        assert s3.final.answer == "Resolved after escalation."
+        assert llm.calls[2]["model"] == "strong-m"
+        assert len(written) == 1
+        assert written[0].escalated is True
+        assert written[0].steps == 2

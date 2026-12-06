@@ -6,10 +6,12 @@ import inspect
 import json
 import logging
 import random
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+from uuid import uuid4
 
 import httpx
 from langgraph.graph import END, START, StateGraph
@@ -114,6 +116,25 @@ def resolve_model(
     if tier == "strong":
         return strong_model or config.STRONG_MODEL or config.OLLAMA_STRONG_MODEL
     raise ValueError(f"unknown model tier: {tier!r}")
+
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_STRAY_THINK_CLOSE_RE = re.compile(r"^.*</think>", re.IGNORECASE | re.DOTALL)
+_UNCLOSED_THINK_OPEN_RE = re.compile(r"<think>.*$", re.IGNORECASE | re.DOTALL)
+
+
+def _strip_think_tags(content: str | None) -> str | None:
+    """Remove `<think>...</think>` blocks and any leading `...</think>` reasoning prefix."""
+    if content is None:
+        return None
+    cleaned = _THINK_BLOCK_RE.sub("", content)
+    if "</think>" in cleaned.lower():
+        cleaned = _STRAY_THINK_CLOSE_RE.sub("", cleaned)
+    if "<think>" in cleaned.lower():
+        cleaned = _UNCLOSED_THINK_OPEN_RE.sub("", cleaned)
+    if cleaned != content:
+        cleaned = cleaned.strip()
+    return cleaned
 
 
 def _format_messages_for_ollama(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -226,6 +247,7 @@ class OllamaLLMClient:
         content = msg.get("content")
         if content is not None and not isinstance(content, str):
             content = str(content)
+        content = _strip_think_tags(content)
 
         usage = TokenUsage(
             input_tokens=int(data.get("prompt_eval_count") or 0),
@@ -251,7 +273,7 @@ class OllamaLLMClient:
                 if not isinstance(name, str) or not name.strip():
                     parse_error = f"tool_call[{idx}] missing function name"
                     break
-                tc_id = str(raw_tc.get("id") or f"call_{idx}")
+                tc_id = str(raw_tc.get("id") or f"call_{uuid4().hex[:8]}_{idx}")
                 raw_args = func.get("arguments")
                 if raw_args is None:
                     args: dict[str, Any] = {}
@@ -306,7 +328,7 @@ class PolicyEngine:
     def __init__(
         self,
         llm: LLMClient,
-        tool_executor: ToolExecutor,
+        tool_executor: ToolExecutor | None = None,
         tools: list[ToolSpec] | None = None,
         *,
         small_model: str | None = None,
@@ -318,6 +340,7 @@ class PolicyEngine:
         trace_writer: Callable[..., Any] | None = None,
         rng: random.Random | None = None,
         random_strong_prob: float = config.RANDOM_STRONG_PROB,
+        defer_tool_execution: bool = False,
     ) -> None:
         self._llm = llm
         self._tool_executor = tool_executor
@@ -332,7 +355,12 @@ class PolicyEngine:
         self._trace_writer = trace_writer
         self._rng = rng
         self._random_strong_prob = random_strong_prob
+        self._defer_tool_execution = defer_tool_execution
         self._graph = self._build_graph()
+
+    def set_rng(self, rng: random.Random | None) -> None:
+        """Update the RNG used by `routing_mode="random"`."""
+        self._rng = rng
 
     def _build_graph(self) -> Any:
         graph = StateGraph(State)
@@ -343,7 +371,14 @@ class PolicyEngine:
         graph.add_node("post_verifier", self._node_post_verifier)
         graph.add_node("finalize", self._node_finalize)
 
-        graph.add_edge(START, "router")
+        graph.add_conditional_edges(
+            START,
+            self._route_entry,
+            {
+                "router": "router",
+                "post_verifier": "post_verifier",
+            },
+        )
         graph.add_edge("router", "agent")
         graph.add_conditional_edges(
             "agent",
@@ -361,6 +396,7 @@ class PolicyEngine:
                 "execute_tool": "execute_tool",
                 "agent": "agent",
                 "finalize": "finalize",
+                "end": END,
             },
         )
         graph.add_edge("execute_tool", "post_verifier")
@@ -561,6 +597,13 @@ class PolicyEngine:
                     error="internal error: execute_tool invoked without pending_tool_call",
                 )
             }
+        if self._tool_executor is None:
+            return {
+                "final": FinalAnswer(
+                    status="failed",
+                    error="internal error: execute_tool invoked without tool_executor",
+                )
+            }
 
         result = await self._tool_executor.call_tool(tc.name, tc.arguments)
         tool_msg = {
@@ -718,6 +761,12 @@ class PolicyEngine:
     # ------------------------------------------------------------------ routing edges
 
     @staticmethod
+    def _route_entry(state: State) -> str:
+        if state.pending_tool_call is not None:
+            return "post_verifier"
+        return "router"
+
+    @staticmethod
     def _route_after_agent(state: State) -> str:
         if state.final is not None and state.final.status == "failed":
             return "finalize"
@@ -725,11 +774,12 @@ class PolicyEngine:
             return "pre_tool_guard"
         return "post_verifier"
 
-    @staticmethod
-    def _route_after_guard(state: State) -> str:
+    def _route_after_guard(self, state: State) -> str:
         if state.final is not None and state.final.status == "failed":
             return "finalize"
         if state.guard_decision is not None and state.guard_decision.status == "ok":
+            if self._defer_tool_execution:
+                return "end"
             return "execute_tool"
         return "agent"
 
@@ -752,6 +802,40 @@ class PolicyEngine:
         )
         return State.model_validate(raw_result)
 
+    def _build_initial_state(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        track: Track,
+        task_id: str,
+        turn_index: int,
+        trial: int,
+        routing_mode: RoutingMode | None,
+        max_steps: int,
+        max_llm_calls: int,
+    ) -> State:
+        turn_messages = [dict(m) for m in messages]
+        has_system = any(m.get("role") == "system" for m in turn_messages)
+        if not has_system:
+            prompt = self._system_prompt
+            if prompt is None and track == "B":
+                prompt = TRACK_B_SYSTEM_PROMPT
+            if prompt:
+                turn_messages.insert(0, {"role": "system", "content": prompt})
+
+        mode = routing_mode or config.ROUTING_MODE
+        return State(
+            track=track,
+            task_id=task_id,
+            turn_index=turn_index,
+            trial=trial,
+            messages=turn_messages,
+            routing_mode=mode,
+            max_steps=max_steps,
+            max_llm_calls=max_llm_calls,
+            started_at_ms=time.perf_counter() * 1000.0,
+        )
+
     async def run_turn(
         self,
         messages: list[dict[str, Any]],
@@ -765,25 +849,68 @@ class PolicyEngine:
         max_llm_calls: int = config.MAX_LLM_CALLS_TRACK_B,
     ) -> State:
         """Execute one turn through the PolicyEngine graph and return the final `State`."""
-        turn_messages = [dict(m) for m in messages]
-        has_system = any(m.get("role") == "system" for m in turn_messages)
-        if not has_system:
-            prompt = self._system_prompt
-            if prompt is None and track == "B":
-                prompt = TRACK_B_SYSTEM_PROMPT
-            if prompt:
-                turn_messages.insert(0, {"role": "system", "content": prompt})
-
-        mode = routing_mode or config.ROUTING_MODE
-        initial_state = State(
+        initial_state = self._build_initial_state(
+            messages,
             track=track,
             task_id=task_id,
             turn_index=turn_index,
             trial=trial,
-            messages=turn_messages,
-            routing_mode=mode,
+            routing_mode=routing_mode,
             max_steps=max_steps,
             max_llm_calls=max_llm_calls,
-            started_at_ms=time.perf_counter() * 1000.0,
         )
         return await self.run_state(initial_state)
+
+    async def start_external_turn(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        track: Track = "A",
+        task_id: str,
+        turn_index: int = 0,
+        trial: int = 0,
+        routing_mode: RoutingMode | None = None,
+        max_steps: int = config.TAU_MAX_STEPS_PER_TURN,
+        max_llm_calls: int = config.TAU_MAX_LLM_CALLS_PER_TURN,
+    ) -> State:
+        """Start a turn with external tool execution (`SPEC.md §15`).
+
+        Runs from `START` until either `pending_tool_call` is approved by `pre_tool_guard`
+        (when `defer_tool_execution=True`) or `final` is produced and traced via `finalize`.
+        """
+        initial_state = self._build_initial_state(
+            messages,
+            track=track,
+            task_id=task_id,
+            turn_index=turn_index,
+            trial=trial,
+            routing_mode=routing_mode,
+            max_steps=max_steps,
+            max_llm_calls=max_llm_calls,
+        )
+        return await self.run_state(initial_state)
+
+    async def resume_external_turn(
+        self,
+        state: State,
+        tool_call: ToolCall,
+        tool_result: dict[str, Any],
+    ) -> State:
+        """Resume a deferred turn after an external executor ran `tool_call` (`SPEC.md §15`)."""
+        tool_msg = {
+            "role": "tool",
+            "tool_call_id": tool_call.id,
+            "name": tool_call.name,
+            "content": json.dumps(tool_result, ensure_ascii=False),
+        }
+        resumed_state = state.model_copy(
+            update={
+                "steps": state.steps + 1,
+                "tool_calls": [*state.tool_calls, tool_call.name],
+                "tool_results": [*state.tool_results, tool_result],
+                "messages": [*state.messages, tool_msg],
+                "pending_tool_call": tool_call,
+                "guard_decision": None,
+            }
+        )
+        return await self.run_state(resumed_state)

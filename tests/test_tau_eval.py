@@ -460,6 +460,7 @@ def test_execute_simulation_wires_deterministic_substring_scoring(monkeypatch, t
     fake_modules = {
         "tau2": _mod("tau2"),
         "tau2.data_model": _mod("tau2.data_model"),
+        "tau2.data_model.persona": _mod("tau2.data_model.persona", PersonaConfig=lambda: None),
         "tau2.data_model.semantic_communication": _mod(
             "tau2.data_model.semantic_communication",
             CommunicateScorer=FakeScorer,
@@ -479,6 +480,9 @@ def test_execute_simulation_wires_deterministic_substring_scoring(monkeypatch, t
         "tau2.runner": _mod("tau2.runner"),
         "tau2.runner.simulation": _mod("tau2.runner.simulation", run_simulation=fake_run_sim),
         "tau2.user": _mod("tau2.user"),
+        "tau2.user.guidelines": _mod(
+            "tau2.user.guidelines", simulation_guidelines=lambda *a, **k: "base guidelines"
+        ),
         "tau2.user.user_simulator": _mod("tau2.user.user_simulator", UserSimulator=FakeUser),
         "src.tau_agent": _mod("src.tau_agent", TauPolicyAgent=FakeAgent),
     }
@@ -504,6 +508,7 @@ def test_execute_simulation_wires_deterministic_substring_scoring(monkeypatch, t
     assert captured["scorer"] == FakeScorer.SUBSTRING
     assert captured["user_kw"]["tools"] is None
     assert captured["user_kw"]["llm_args"]["think"] is False
+    assert "###STOP###" in captured["user_kw"]["global_guidelines_override"]
     assert captured["agent_kw"]["seed"] == captured["orch_kw"]["seed"] == rte.run_seed("70", 0)
     assert captured["orch_kw"]["task"].evaluation_criteria.reward_basis == ["DB", "COMMUNICATE"]
     assert task.evaluation_criteria.reward_basis == ["DB", "NL_ASSERTION"]

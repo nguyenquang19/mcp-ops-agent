@@ -162,7 +162,7 @@ TAU_USER_LLM: str = os.environ.get("TAU_USER_LLM", "ollama_chat/qwen3:14b")
 
 TAU_MAX_STEPS_PER_TURN: int = _positive_int_env("TAU_MAX_STEPS_PER_TURN", "12")
 TAU_MAX_LLM_CALLS_PER_TURN: int = _positive_int_env("TAU_MAX_LLM_CALLS_PER_TURN", "16")
-TAU_ORCHESTRATOR_MAX_STEPS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_STEPS", "30")
+TAU_ORCHESTRATOR_MAX_STEPS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_STEPS", "60")
 TAU_ORCHESTRATOR_MAX_ERRORS: int = _positive_int_env("TAU_ORCHESTRATOR_MAX_ERRORS", "10")
 
 TAU_TOTAL_TASKS: int = 50

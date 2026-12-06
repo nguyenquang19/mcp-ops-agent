@@ -70,7 +70,10 @@ RULES:
 1. In each turn, either make a tool call OR send a message to the user — never both at the same \
 time.
 2. Always look up customer, order, and product details with read tools before answering or acting. \
-Never guess or fabricate IDs, prices, items, or statuses.
+Never guess or fabricate IDs, prices, items, or statuses. NEVER invent or guess placeholder \
+values (e.g., 'user@example.com', 'John Doe', '12345', or fake order IDs); if the customer has \
+not provided their email, full name + zip code, or order ID, ask the customer directly before \
+calling any lookup tool.
 3. Before calling any write/modifying tool (`cancel_*`, `modify_*`, `return_*`, `exchange_*`), you \
 MUST first summarize the exact action and all relevant details (order ID, items, address/payment \
 changes, reason) and ask the customer for explicit yes/no confirmation. Only invoke the write tool \

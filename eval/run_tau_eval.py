@@ -323,6 +323,20 @@ def user_llm_args(user_llm: str) -> dict[str, Any]:
     return {"temperature": 0.0}
 
 
+def user_simulator_guidelines(*, use_tools: bool = False) -> str:
+    """Append a strict stop-token reminder to tau2's text guidelines to avoid goodbye loops."""
+    from tau2.data_model.persona import PersonaConfig
+    from tau2.user.guidelines import simulation_guidelines
+
+    base = simulation_guidelines(PersonaConfig(), mode="text", use_tools=use_tools)
+    addendum = (
+        "\n- Never repeat thank-you or goodbye messages. The moment all goals in your scenario "
+        "are resolved—or when you thank the agent and wrap up—you MUST include '###STOP###' in "
+        "that same message to end the conversation."
+    )
+    return f"{base}{addendum}"
+
+
 def normalize_task_for_deterministic_eval(task: Any) -> Any:
     """Deep-copy `task` and map `NL_ASSERTION -> COMMUNICATE` in `reward_basis`.
 
@@ -404,11 +418,13 @@ def execute_simulation(task: Any, mode: RoutingMode, trial: int, ctx: RunContext
         trial=trial,
         seed=seed,
     )
+    user_tools = _user_tools(env, eval_task)
     user = UserSimulator(
         llm=ctx.user_llm,
         instructions=str(eval_task.user_scenario),
-        tools=_user_tools(env, eval_task),
+        tools=user_tools,
         llm_args=user_llm_args(ctx.user_llm),
+        global_guidelines_override=user_simulator_guidelines(use_tools=bool(user_tools)),
     )
     orchestrator = Orchestrator(
         domain=config.TAU_DOMAIN,

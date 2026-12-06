@@ -1,7 +1,7 @@
-# SPEC — `mcp-ops-agent` (Tuần 1: MCP servers Track B)
+# SPEC — `mcp-ops-agent` (Tuần 1–2: MCP servers Track B + Core Policy Engine)
 
 > Nguồn sự thật cho interface. Kiểu dữ liệu chuẩn nằm ở [`src/schemas.py`](src/schemas.py), hằng số ở [`src/config.py`](src/config.py). Nếu SPEC và code lệch nhau → báo Coordinator, không tự “chọn một bên”.
-> Phạm vi file này: Tuần 1 (sql_server, rag_server, data). Tuần 2+ chỉ có schema khung trong `schemas.py`.
+> Phạm vi file này: Tuần 1 (sql_server, rag_server, data) và Tuần 2 (mcp_client, core, telemetry, cli).
 
 ## 0. Lệnh chạy (Windows không có `make` — dùng cột phải)
 
@@ -252,3 +252,106 @@ Spawn server như `mcp_servers.yaml` (`uv run python -m ...` hoặc `sys.executa
 > `pytest` xanh: chặn `DELETE`, `WITH...DELETE`, `ATTACH`, `PRAGMA`, mọi biến thể `'now'`; cắt query ở 3s; `truncated: true` ở dòng 50. `search_policy` trả đúng điều luật cho 5 câu tiếng Bồ. `stdout` MCP sạch 100%.
 
 Diễn giải kiểm được: ma trận §2.5 xanh · §4.4 (5 câu, top-5) xanh khi đã build index · §5 xanh · mọi test thiếu tài nguyên phải **skip có lý do** (marker `needs_db`/`needs_index`/`network`), không pass giả · `uv run ruff check src tests data` sạch.
+
+---
+
+## 7. `src/mcp_client.py` (Tuần 2)
+
+- `class MCPClientManager`: async context manager (`__aenter__` / `__aexit__`) giữ các session MCP stdio bằng `AsyncExitStack`, đọc cấu hình từ `config.MCP_SERVERS_CONFIG` (`mcp_servers.yaml`).
+- Mỗi server trong `servers:`:
+  - `cwd` được resolve tương đối theo thư mục chứa file YAML; `env` kế thừa `os.environ` ghi đè bởi `env` trong YAML.
+  - Nếu `command == "python"`, dùng `sys.executable`; ngược lại giữ nguyên `command`/`args` (ví dụ `uv run python -m ...`).
+  - Mỗi server dùng một `AsyncExitStack` riêng (để reconnect độc lập được nếu chết giữa chừng) và đóng sạch trong `__aexit__`.
+  - Đo thời gian khởi động từng server vào `self.startup_ms: dict[str, float]`, log ra `stderr` (`logging`). **Không** cộng `startup_ms` vào `latency_ms` của lượt hỏi.
+- `async def list_tools(self) -> list[ToolSpec]`: gom toàn bộ tool từ mọi server đang kết nối, lập bảng ánh xạ `tool_name -> server_name` (trùng tên tool giữa 2 server → raise `ValueError`).
+- `async def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]`:
+  - Tool không tồn tại → `{"status": "error", "error": f"unknown tool: {name}"}`.
+  - Phân tích `CallToolResult`: ưu tiên `structuredContent` nếu có; nếu không thì `json.loads` phần tử `TextContent.text` đầu tiên.
+  - Nếu session/transport chết (`Exception`, `ClosedResourceError`, `McpError`, `TimeoutError` từ tiến trình chết) → **reconnect đúng 1 lần** server đó (đóng stack cũ, mở lại session mới + `initialize`) rồi gọi lại `call_tool` 1 lần. Nếu vẫn lỗi → trả `{"status": "tool_unavailable", "error": f"{server_name}: {exc}"}` (không nuốt exception, không raise ra ngoài).
+
+---
+
+## 8. `src/core/router.py` (Tuần 2)
+
+- `extract_features(messages: list[dict[str, Any]]) -> RouteFeatures`:
+  - Lấy nội dung user message mới nhất (và `history_len` = số message không phải `system` trước message user hiện tại).
+  - `has_order_id`: khớp 32 ký tự hex Olist (`\b[0-9a-f]{32}\b`, case-insensitive) hoặc mã kiểu τ² (`#W\d+`, `\border[_\s#-]*\d{4,}\b`).
+  - `policy_keywords`: từ khoá luật/chính sách PT & EN (`cdc`, `lei`, `decreto`, `artigo`, `art.`, `direito`, `arrependimento`, `garantia`, `prazo`, `devolução`, `devolucao`, `troca`, `defeito`, `vício`, `vicio`, `reembolso`, `cancelamento`, `política`, `politica`, `policy`, `refund`, `return`, `warranty`, `law`, `consumer`, `sac`, `atraso`, `oferta`, `procon`).
+  - `needs_aggregation`: dấu hiệu tổng hợp/so sánh PT & EN (`média`, `media`, `total`, `quantos`, `quantas`, `contar`, `soma`, `compar`, `maior`, `menor`, `top `, `ranking`, `por estado`, `por categoria`, `agrupar`, `taxa`, `percentual`, `average`, `sum`, `count`, `compare`, `most`, `least`, `group by`).
+  - `write_intent`: dấu hiệu thao tác ghi PT & EN (`cancelar`, `cancele`, `cancela`, `estornar`, `reembolsar`, `devolver`, `trocar`, `alterar`, `modificar`, `abrir chamado`, `solicitar reembolso`, `cancel`, `modify`, `change address`, `exchange`, `return item`, `submit refund`, `refund`).
+  - `n_entities`: tổng số thực thể phân biệt phát hiện được (mã đơn, mã khách/sản phẩm/người bán, tên trong ngoặc kép, ngày tháng rõ ràng, số tiền, trích điều luật kiểu `art. 49` / `CDC-art49`).
+- `route_turn(messages: list[dict[str, Any]], mode: RoutingMode, *, rng: random.Random | None = None, random_strong_prob: float = config.RANDOM_STRONG_PROB) -> RouteDecision`:
+  - `always_small` → `"small"`
+  - `always_strong` → `"strong"`
+  - `cascade` → `"small"` (luôn thử small trước; leo thang ở `post_verifier` khi lỗi)
+  - `random` → `"strong"` nếu `(rng or random).random() < random_strong_prob` else `"small"`
+  - `adaptive` → `"strong"` nếu phức tạp (`write_intent` OR (`has_order_id` và `policy_keywords`) OR (`policy_keywords` và `needs_aggregation`) OR `n_entities >= 2` OR `history_len >= 6`), ngược lại `"small"`. Luôn điền `reason`.
+
+---
+
+## 9. `src/core/guard.py` (Tuần 2)
+
+Deterministic, 0 token, chạy **trước** khi chạm tool:
+- `is_write_tool(tool_name: str) -> bool`: `True` iff `tool_name.startswith(config.WRITE_TOOL_PREFIXES)`.
+- `validate_arguments(tool_call: ToolCall, tool_spec: ToolSpec | None) -> str | None`:
+  - Kiểm tra tool tồn tại trong `tool_specs` (`tool_spec is not None`), đủ `required`, không thừa key khi `additionalProperties is False`, khớp kiểu JSON Schema (`string`, `integer` loại trừ `bool`, `number` loại trừ `bool`, `boolean`, `array`, `object`) cùng `enum` / `minimum` / `maximum` / `minLength`. Trả chuỗi lỗi hoặc `None`.
+- `has_explicit_user_confirmation(messages: list[dict[str, Any]]) -> bool`:
+  - Duyệt lịch sử (bỏ `system`/`tool`) tìm cặp xác nhận hợp lệ: một lượt `assistant` trước đó trình bày/hỏi xác nhận (`?` hoặc các cụm `confirm`, `confirma`, `confirmar`, `deseja prosseguir`, `posso prosseguir`, `tem certeza`, `proceed`, `confirm the`) **nối tiếp ngay** bởi lượt `user` đồng ý rõ ràng (PT/EN: `sim`, `confirmo`, `pode`, `pode prosseguir`, `prosseguir`, `ok`, `de acordo`, `autorizo`, `yes`, `confirm`, `confirmed`, `go ahead`, `proceed`, `sure`, `approved`) và **không** chứa từ phủ định/trì hoãn (`não`, `nao`, `no`, `espera`, `wait`, `never mind`, `stop`, `don't`, `do not`).
+- `pre_tool_guard(tool_call: ToolCall, messages: list[dict[str, Any]], tool_specs: dict[str, ToolSpec]) -> GuardDecision`:
+  1. Kiểm tra schema trước → lỗi thì `GuardDecision(status="blocked", tool_name=..., rule="schema", reason=...)`.
+  2. Nếu `is_write_tool(tool_call.name)` và `not has_explicit_user_confirmation(messages)` → `GuardDecision(status="blocked", tool_name=..., rule="unconfirmed_write", reason=...)` (nhắc agent tóm tắt hành động và hỏi xác nhận khách hàng trước).
+  3. Ngược lại → `GuardDecision(status="ok", tool_name=...)`.
+
+---
+
+## 10. `src/core/verifier.py` (Tuần 2)
+
+Deterministic, 0 token:
+- `extract_citations_from_text(text: str) -> list[str]`: trích tất cả mã khớp `CHUNK_ID_PATTERN` (giữ thứ tự xuất hiện, khử trùng).
+- `verify_tool_result(state: State, latest_tool_name: str, latest_result: dict[str, Any]) -> VerifierVerdict`:
+  - `status == "tool_unavailable"` → `action="fail"`, `reasons=["tool_unavailable: ..."]`.
+  - `status in {"error", "blocked", "timeout"}` → theo ngân sách retry/mode:
+    - Nếu `tier == "small"`: `retries_small < config.RETRY_SMALL` → `"retry"`; ngược lại nếu `routing_mode in {"adaptive", "cascade"}` → `"escalate"`; ngược lại → `"fail"`.
+    - Nếu `tier == "strong"`: `retries_strong < config.RETRY_STRONG` → `"retry"`; ngược lại → `"fail"`.
+  - Kết quả SQL rỗng bất thường: nếu `latest_tool_name == "run_readonly_sql"`, `status == "ok"`, `row_count == 0`, và `state.route` có `has_order_id=True` (và truy vấn lọc theo mã đơn cụ thể) → retry/escalate 1 lần (`empty_sql_result_for_order_id`) để agent kiểm tra lại tên cột/bảng hoặc query.
+  - Ngược lại → `action="ok"`.
+- `verify_final_answer(state: State, candidate_answer: str, candidate_citations: list[str]) -> VerifierVerdict`:
+  - Nếu `state.parse_error`: trên `small` với `routing_mode in {"adaptive", "cascade"}` → **escalate ngay** (`action="escalate"`, PLAN §4.4); ngược lại theo `_retry_or_escalate`.
+  - Nếu `not candidate_answer.strip()` → `_retry_or_escalate(..., "empty_final_answer")`.
+  - Tuân thủ trích dẫn (Track B): gom mọi `chunk_id` từ các kết quả `search_policy` (`status == "ok"`) trong `state.tool_results`:
+    - Có hit từ `search_policy` mà `candidate_citations` rỗng → `_retry_or_escalate(..., "missing_citations_after_search_policy")`.
+    - Có `cid` trong `candidate_citations` không nằm trong tập `chunk_id` trả về ở lượt hiện tại → `_retry_or_escalate(..., f"hallucinated_citation:{cid}")`.
+  - Ngược lại → `action="ok"`.
+
+---
+
+## 11. `src/core/policy_engine.py` (Tuần 2)
+
+- Protocol `LLMClient` (`complete(...) -> LLMResponse`) và `ToolExecutor` (`call_tool(name, arguments) -> dict[str, Any]`).
+- `OllamaLLMClient`: dùng `httpx.AsyncClient` gọi `{OLLAMA_BASE_URL}/api/chat` (`stream: false`, `think: false`, `options: {"temperature": temperature}`, `tools` chuẩn OpenAI). Trích `prompt_eval_count` → `input_tokens`, `eval_count` → `output_tokens`, `cached_input_tokens=0`, đo `latency_ms`. Lỗi parse JSON arguments của tool call → đặt `LLMResponse.parse_error` (không crash).
+- `resolve_model(tier, *, small_model=None, strong_model=None) -> str`: ưu tiên override → `config.SMALL_MODEL` / `config.STRONG_MODEL` → `config.OLLAMA_DEV_MODEL` / `config.OLLAMA_STRONG_MODEL`.
+- `TRACK_B_SYSTEM_PROMPT`: nêu rõ `config.AS_OF_DATE`, tóm tắt schema `ops.db` + views (`v_order_delivery`, `v_order_value`), bắt buộc dùng `run_readonly_sql` cho dữ liệu đơn hàng, `search_policy` cho luật Brazil và trích dẫn đúng `chunk_id`, cấm gọi tool ghi khi chưa hỏi xác nhận khách.
+- `PolicyEngine`: dựng `langgraph.graph.StateGraph(State)` (không dùng checkpointer), gồm 6 node:
+  `router` → `agent` → `pre_tool_guard` (`ok` → `execute_tool` → `post_verifier`; `blocked` → `agent` hoặc `finalize` nếu hết ngân sách) | `agent` (`final_answer` / `parse_error` → `post_verifier` → `ok`: `finalize`, `retry`/`escalate`: `agent`, `fail`: `finalize`) → `finalize` (ghi `TraceRecord` qua `src.telemetry`).
+
+---
+
+## 12. `src/telemetry.py` (Tuần 2)
+
+- `compute_cost_usd(llm_calls, pricing=None) -> float | None`: trả `None` nếu `pricing` rỗng hoặc thiếu bất kỳ model nào đã gọi (không fallback về `0.0`).
+- `build_trace_record(state, *, pricing=None, now_ms=None) -> TraceRecord`: tổng hợp `trace_id`, `timestamp` UTC ISO-8601, `initial_tier`, `escalated`, `retries`, `steps`, `llm_calls`, `tool_calls`, `guard_blocks`, `verifier_actions`, tổng token, `cost_usd`, `latency_ms`, `status`, `error`.
+- `append_trace(record, path=None) -> Path` và `load_traces(path=None) -> list[TraceRecord]`.
+
+---
+
+## 13. `src/cli.py` (Tuần 2)
+
+- CLI bằng `rich` (cấm `print()`).
+- Cờ: `-q/--query`, `--mode`, `--model`, `--trace-path`, `--show-trace`, `--task-id`.
+- Không truyền `--query` → REPL đa lượt (`exit`/`quit` để thoát), truyền `messages` tường minh giữa các lượt (không dùng checkpointer).
+
+---
+
+## 14. DoD Tuần 2 (nguyên văn PLAN §7)
+> `mcp_client.py`, `core/` (`router.py`, `guard.py`, `verifier.py`, `policy_engine.py`), `telemetry.py`, `cli.py`. Chạy Track B trên Ollama.
+> CLI trả đúng 5 câu kết hợp SQL + Luật. Cố tình gây lỗi SQL → tự sửa ở lần thử 2. Cố tình gọi tool ghi khi chưa hỏi khách → `pre_tool_guard` chặn trước khi chạm tool. Trace ghi đủ token, latency, escalated.

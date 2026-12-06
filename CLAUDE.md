@@ -4,7 +4,7 @@
 
 ## 1. Scope freeze (PLAN §8) — CẤM thêm
 Web UI · FastAPI · Postgres/Redis/Elasticsearch · Langfuse · DeepEval/RAGAS · LangGraph checkpointer (multi-turn) · fine-tune · dùng LLM để chế dữ liệu đơn hàng / đáp án SQL.
-Chỉ làm đúng tuần đang được giao (hiện tại: **Tuần 1** — `data/`, `sql_server.py`, `rag_server.py`, tests). Không viết trước code tuần sau (router, guard, verifier, policy_engine, mcp_client, telemetry, cli, tau_agent, eval/...).
+Chỉ làm đúng tuần đang được giao (hiện tại: **Tuần 2** — `mcp_client.py`, `core/`, `telemetry.py`, `cli.py`, tests). Không viết trước code tuần sau (`tau_agent.py`, `eval/`, `ops_actions_server.py`, `Dockerfile`, ...).
 
 ## 2. Contract-first
 - Contract = `SPEC.md`, `src/schemas.py`, `src/config.py`, `pyproject.toml`, `mcp_servers.yaml`. Code phải khớp contract; **đổi contract hoặc thêm/bớt dependency phải xin Coordinator trước** (post lên board, chờ duyệt).
@@ -25,6 +25,7 @@ Chỉ làm đúng tuần đang được giao (hiện tại: **Tuần 1** — `da
 ## 5. Ownership & phối hợp swarm
 - Mỗi worker chỉ sửa **file mình sở hữu** (giao trong brief). Hai worker không bao giờ sửa chung một file. Cần đổi file người khác → nhờ chủ file qua board.
 - Tuần 1: Contract worker — contract files + `tests/conftest.py` + `tests/test_contract.py`. Carbon — `data/build_db.py`, `src/mcp_servers/sql_server.py`, `tests/test_sql_server.py`, `tests/test_mcp_stdio_clean.py`. Neon — `data/fetch_laws.py`, `data/laws/`, `data/SOURCES.md`, `src/mcp_servers/rag_server.py`, `tests/test_rag_server.py`.
+- Tuần 2: Coordinator (`gemini-4-neon-high`) — contract Tuần 2 (`SPEC.md`, `CLAUDE.md`, `src/config.py`, `src/schemas.py`, `Makefile`, `tests/test_contract.py`). Carbon (`gemini-4-carbon-high`) — `src/mcp_client.py`, `src/telemetry.py`, `src/cli.py`, `tests/test_mcp_client.py`, `tests/test_telemetry.py`, `tests/test_cli.py`. Hydrogen (`gemini-4-hydrogen-high`) — `src/core/__init__.py`, `src/core/router.py`, `src/core/guard.py`, `src/core/verifier.py`, `src/core/policy_engine.py`, `tests/test_router.py`, `tests/test_guard.py`, `tests/test_verifier.py`, `tests/test_policy_engine.py`.
 - Review chéo bắt buộc (Neon ↔ Carbon); author không tự duyệt; Coordinator duyệt cuối.
 - Không commit: `*.db`, `data/raw/`, `data/qdrant/`, `.fastembed_cache/`, `logs/`, `kaggle.json`, `.env`. **Có** commit: `uv.lock`, `data/laws/*.jsonl`, `data/SOURCES.md`.
 - Commit message dạng Conventional Commits (`feat(sql): ...`, `test(rag): ...`, `fix(...)`). Không push remote trừ khi người dùng yêu cầu.
@@ -40,8 +41,9 @@ uv run python -m data.build_db                             # ops.db (cần kaggl
 uv run python -m data.fetch_laws                           # data/laws/*.jsonl
 uv run python -m src.mcp_servers.rag_server --build-index  # Qdrant index + tải model
 uv run python -m src.mcp_servers.sql_server                # chạy MCP server (stdio)
+uv run python -m src.cli --show-trace -q "..."             # chạy CLI Track B (Ollama)
 ```
-Biến môi trường override: `OPS_DB_PATH`, `LAWS_DIR`, `QDRANT_PATH`, `FASTEMBED_CACHE_PATH`, `LOG_DIR`, `LOG_LEVEL`, `ROUTING_MODE`, `RUN_NETWORK_TESTS=1`.
+Biến môi trường override: `OPS_DB_PATH`, `LAWS_DIR`, `QDRANT_PATH`, `FASTEMBED_CACHE_PATH`, `LOG_DIR`, `LOG_LEVEL`, `ROUTING_MODE`, `RANDOM_STRONG_PROB`, `MCP_SERVERS_CONFIG`, `MCP_CALL_TIMEOUT_S`, `OLLAMA_BASE_URL`, `OLLAMA_TIMEOUT_S`, `OLLAMA_DEV_MODEL`, `OLLAMA_STRONG_MODEL`, `SMALL_MODEL`, `STRONG_MODEL`, `RUN_NETWORK_TESTS=1`.
 
 ## 7. Bất biến dữ liệu
 - `AS_OF_DATE = "2018-10-17 17:30:18"` là “hôm nay” của Track B. SQL không bao giờ dùng `'now'`/`CURRENT_*`.

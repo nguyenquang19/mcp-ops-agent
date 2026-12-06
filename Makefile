@@ -33,4 +33,4 @@ eval-b:
 	@echo "Tuần 4-5: eval/run_olist_eval.py (not implemented yet)"
 
 demo:
-	@echo "Tuần 2/6: src/cli.py demo (not implemented yet)"
+	uv run python -m src.cli

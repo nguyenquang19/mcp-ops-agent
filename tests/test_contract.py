@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from src import config
-from src.schemas import LawChunk, SqlResult
+from src.schemas import LawChunk, LLMResponse, SqlResult, State, TokenUsage, ToolSpec
 
 
 def test_as_of_date_format() -> None:
@@ -37,3 +37,28 @@ def test_sql_result_rejects_unknown_status_and_fields() -> None:
         SqlResult(status="weird")
     with pytest.raises(ValidationError):
         SqlResult(status="ok", extra_field=1)
+
+
+def test_week2_config_constants_and_defaults() -> None:
+    assert config.MCP_SERVERS_CONFIG.is_absolute()
+    assert config.MCP_CALL_TIMEOUT_S > 0
+    assert config.OLLAMA_BASE_URL.startswith("http")
+    assert config.OLLAMA_TIMEOUT_S > 0
+    assert config.OLLAMA_DEV_MODEL == "qwen3.5:9b" or bool(config.OLLAMA_DEV_MODEL)
+    assert config.LLM_TEMPERATURE == 0.0
+    assert 0.0 <= config.RANDOM_STRONG_PROB <= 1.0
+
+
+def test_week2_schemas_forbid_extra_fields() -> None:
+    spec = ToolSpec(name="run_readonly_sql", description="Run SQL", input_schema={"type": "object"})
+    assert spec.name == "run_readonly_sql"
+    resp = LLMResponse(model="qwen3.5:9b", usage=TokenUsage(input_tokens=10, output_tokens=5))
+    assert resp.usage.input_tokens == 10
+    state = State(track="B", task_id="t1", routing_mode="adaptive")
+    assert state.max_steps == 6
+    assert state.max_llm_calls == 8
+    assert state.tool_calls == []
+    with pytest.raises(ValidationError):
+        ToolSpec(name="x", unknown=1)
+    with pytest.raises(ValidationError):
+        LLMResponse(model="x", unknown=1)

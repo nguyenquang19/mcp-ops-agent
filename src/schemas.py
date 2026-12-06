@@ -116,7 +116,13 @@ class SearchPolicyResult(_Model):
     error: str | None = None
 
 
-# ============================================================================ Week 2+: shapes only
+# ====================================================================== Week 2+: Core Policy Engine
+
+
+class ToolSpec(_Model):
+    name: str
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict)
 
 
 class RouteFeatures(_Model):
@@ -172,6 +178,15 @@ class TokenUsage(_Model):
     output_tokens: int = 0
 
 
+class LLMResponse(_Model):
+    content: str | None = None
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    model: str
+    latency_ms: float = 0.0
+    parse_error: str | None = None
+
+
 class LLMCallRecord(_Model):
     model: str
     tier: ModelTier
@@ -213,6 +228,7 @@ class State(_Model):
     track: Track
     task_id: str
     turn_index: int = 0
+    trial: int = 0
     messages: list[dict[str, Any]] = Field(default_factory=list)  # OpenAI-style chat messages
     routing_mode: RoutingMode
     route: RouteDecision | None = None
@@ -221,12 +237,19 @@ class State(_Model):
     retries_small: int = 0
     retries_strong: int = 0
     steps: int = 0
+    max_steps: int = 6
+    max_llm_calls: int = 8
     llm_calls: list[LLMCallRecord] = Field(default_factory=list)
+    tool_calls: list[str] = Field(default_factory=list)
     pending_tool_call: ToolCall | None = None
     tool_results: list[dict[str, Any]] = Field(
         default_factory=list, description="Raw tool outputs of the current turn (for verifier)"
     )
     guard_decision: GuardDecision | None = None
+    guard_blocks: list[GuardDecision] = Field(default_factory=list)
     verdict: VerifierVerdict | None = None
+    verifier_actions: list[VerifierVerdict] = Field(default_factory=list)
+    parse_error: str | None = None
     final: FinalAnswer | None = None
+    trace: TraceRecord | None = None
     started_at_ms: float = 0.0

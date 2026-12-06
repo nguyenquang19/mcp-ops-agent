@@ -96,6 +96,17 @@ def _probability_env(name: str, default: str) -> float:
     return val
 
 
+def _positive_int_env(name: str, default: str) -> int:
+    raw = os.environ.get(name, default)
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name}={raw!r} must be a positive integer") from exc
+    if val <= 0:
+        raise ValueError(f"{name}={val!r} must be > 0")
+    return val
+
+
 ROUTING_MODE: RoutingMode = _routing_mode_env()  # placeholder; winner chosen on dev in Week 4
 
 MCP_SERVERS_CONFIG: Path = _path_env("MCP_SERVERS_CONFIG", "mcp_servers.yaml")
@@ -103,6 +114,7 @@ MCP_CALL_TIMEOUT_S: float = float(os.environ.get("MCP_CALL_TIMEOUT_S", "30.0"))
 
 OLLAMA_BASE_URL: str = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_TIMEOUT_S: float = float(os.environ.get("OLLAMA_TIMEOUT_S", "120.0"))
+OLLAMA_NUM_CTX: int = _positive_int_env("OLLAMA_NUM_CTX", "16384")
 OLLAMA_DEV_MODEL: str = os.environ.get("OLLAMA_DEV_MODEL", "qwen3.5:9b")  # local dev model (Week 2)
 OLLAMA_STRONG_MODEL: str = os.environ.get("OLLAMA_STRONG_MODEL", OLLAMA_DEV_MODEL)
 SMALL_MODEL: str | None = (

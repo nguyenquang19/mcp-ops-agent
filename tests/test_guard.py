@@ -239,6 +239,22 @@ class TestExplicitUserConfirmation:
         ]
         assert has_explicit_user_confirmation(msgs) is False
 
+    def test_verifier_feedback_messages_ignored_for_confirmation(self) -> None:
+        msgs = [
+            {"role": "user", "content": "Cancelar #W1"},
+            {"role": "assistant", "content": "Confirma o cancelamento de #W1?"},
+            {"role": "user", "name": "verifier", "content": "[Verifier feedback] yes confirm ok"},
+        ]
+        assert has_explicit_user_confirmation(msgs) is False
+
+        msgs_with_real_confirm = [
+            {"role": "user", "content": "Cancelar #W1"},
+            {"role": "assistant", "content": "Confirma o cancelamento de #W1?"},
+            {"role": "user", "content": "Sim, confirmo"},
+            {"role": "user", "name": "verifier", "content": "[Verifier feedback] Retry."},
+        ]
+        assert has_explicit_user_confirmation(msgs_with_real_confirm) is True
+
 
 class TestPreToolGuard:
     def test_schema_checked_before_unconfirmed_write(self) -> None:

@@ -43,7 +43,7 @@ uv run python -m src.mcp_servers.rag_server --build-index  # Qdrant index + tả
 uv run python -m src.mcp_servers.sql_server                # chạy MCP server (stdio)
 uv run python -m src.cli --show-trace -q "..."             # chạy CLI Track B (Ollama)
 ```
-Biến môi trường override: `OPS_DB_PATH`, `LAWS_DIR`, `QDRANT_PATH`, `FASTEMBED_CACHE_PATH`, `LOG_DIR`, `LOG_LEVEL`, `ROUTING_MODE`, `RANDOM_STRONG_PROB`, `MCP_SERVERS_CONFIG`, `MCP_CALL_TIMEOUT_S`, `OLLAMA_BASE_URL`, `OLLAMA_TIMEOUT_S`, `OLLAMA_DEV_MODEL`, `OLLAMA_STRONG_MODEL`, `SMALL_MODEL`, `STRONG_MODEL`, `RUN_NETWORK_TESTS=1`.
+Biến môi trường override: `OPS_DB_PATH`, `LAWS_DIR`, `QDRANT_PATH`, `FASTEMBED_CACHE_PATH`, `LOG_DIR`, `LOG_LEVEL`, `ROUTING_MODE`, `RANDOM_STRONG_PROB`, `MCP_SERVERS_CONFIG`, `MCP_CALL_TIMEOUT_S`, `OLLAMA_BASE_URL`, `OLLAMA_TIMEOUT_S`, `OLLAMA_NUM_CTX`, `OLLAMA_DEV_MODEL`, `OLLAMA_STRONG_MODEL`, `SMALL_MODEL`, `STRONG_MODEL`, `RUN_NETWORK_TESTS=1`.
 
 ## 7. Bất biến dữ liệu
 - `AS_OF_DATE = "2018-10-17 17:30:18"` là “hôm nay” của Track B. SQL không bao giờ dùng `'now'`/`CURRENT_*`.

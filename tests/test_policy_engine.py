@@ -173,7 +173,10 @@ class TestOllamaLLMClient:
         assert captured["url"] == "http://localhost:11434/api/chat"
         assert captured["json"]["stream"] is False
         assert captured["json"]["think"] is False
-        assert captured["json"]["options"] == {"temperature": 0.0}
+        assert captured["json"]["options"] == {
+            "temperature": 0.0,
+            "num_ctx": config.OLLAMA_NUM_CTX,
+        }
         assert captured["json"]["tools"][0]["function"]["name"] == "run_readonly_sql"
         assert resp.usage == TokenUsage(input_tokens=120, cached_input_tokens=0, output_tokens=30)
         assert resp.latency_ms >= 0.0
@@ -504,6 +507,11 @@ class TestPolicyEngine:
         assert state.final.status == "ok"
         assert state.final.citations == ["CDC-art49"]
         assert state.retries_small == 1
+        verifier_msgs = [
+            m for m in state.messages if m.get("role") == "user" and m.get("name") == "verifier"
+        ]
+        assert len(verifier_msgs) == 1
+        assert "CDC-art49" in verifier_msgs[0]["content"]
 
     async def test_schema_block_retries_and_tool_unavailable_fails(self) -> None:
         # Schema error on tool call -> guard blocks -> agent fixes args -> ok

@@ -163,7 +163,11 @@ def has_explicit_user_confirmation(messages: list[dict[str, Any]]) -> bool:
     """Return True iff an assistant confirmation prompt is immediately followed by an unambiguous
     affirmative user reply (skipping `system`/`tool` messages) with no negation/hesitation words.
     """
-    conv = [m for m in messages if m.get("role") in {"user", "assistant"}]
+    conv = [
+        m
+        for m in messages
+        if m.get("role") in {"user", "assistant"} and m.get("name") != "verifier"
+    ]
     last_user_idx: int | None = None
     for idx in range(len(conv) - 1, -1, -1):
         if conv[idx].get("role") == "user":

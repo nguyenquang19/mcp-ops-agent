@@ -94,7 +94,8 @@ def verify_tool_result(
     return VerifierVerdict(action="ok")
 
 
-def _collect_search_policy_chunk_ids(state: State) -> set[str]:
+def collect_search_policy_chunk_ids(state: State) -> set[str]:
+    """Return all unique `chunk_id` values returned by `search_policy` in `state.tool_results`."""
     returned: set[str] = set()
     use_tool_names = len(state.tool_calls) == len(state.tool_results)
     for idx, result in enumerate(state.tool_results):
@@ -125,7 +126,7 @@ def verify_final_answer(
     if not candidate_answer.strip():
         return _retry_or_escalate(state, "empty_final_answer")
 
-    returned_chunk_ids = _collect_search_policy_chunk_ids(state)
+    returned_chunk_ids = collect_search_policy_chunk_ids(state)
     if returned_chunk_ids and not candidate_citations:
         return _retry_or_escalate(state, "missing_citations_after_search_policy")
 

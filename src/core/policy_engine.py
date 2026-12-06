@@ -18,6 +18,7 @@ from src import config
 from src.core.guard import pre_tool_guard
 from src.core.router import route_turn
 from src.core.verifier import (
+    collect_search_policy_chunk_ids,
     extract_citations_from_text,
     verify_final_answer,
     verify_tool_result,
@@ -181,7 +182,7 @@ class OllamaLLMClient:
             "messages": _format_messages_for_ollama(messages),
             "stream": False,
             "think": False,
-            "options": {"temperature": temperature},
+            "options": {"temperature": temperature, "num_ctx": config.OLLAMA_NUM_CTX},
         }
         if tools:
             payload["tools"] = [
@@ -608,9 +609,10 @@ class PolicyEngine:
                 updates["messages"] = [
                     *state.messages,
                     {
-                        "role": "system",
+                        "role": "user",
+                        "name": "verifier",
                         "content": (
-                            "Verifier notice: your SQL query filtering on order_id returned "
+                            "[Verifier notice] Your SQL query filtering on order_id returned "
                             "0 rows. Verify the table/column names and order_id value and retry."
                         ),
                     },
@@ -636,6 +638,26 @@ class PolicyEngine:
                 ),
             }
 
+        reasons_text = "; ".join(verdict.reasons)
+        has_citation_issue = any(
+            r == "missing_citations_after_search_policy" or r.startswith("hallucinated_citation:")
+            for r in verdict.reasons
+        )
+        if has_citation_issue:
+            valid_ids = sorted(collect_search_policy_chunk_ids(state))
+            valid_str = ", ".join(valid_ids) if valid_ids else "(none)"
+            feedback_text = (
+                f"[Verifier feedback] Your previous answer was rejected ({reasons_text}). "
+                f"Valid chunk_ids returned by search_policy in this turn: {valid_str}. "
+                "Include the exact applicable chunk_id token(s) (e.g. CDC-art18, CDC-art49) "
+                "in your answer and respond again."
+            )
+        else:
+            feedback_text = (
+                f"[Verifier feedback] Your previous attempt was rejected ({reasons_text}). "
+                "Fix the issue and provide a complete response."
+            )
+
         updates = {
             "verdict": verdict,
             "verifier_actions": new_actions,
@@ -644,11 +666,9 @@ class PolicyEngine:
             "messages": [
                 *state.messages,
                 {
-                    "role": "system",
-                    "content": (
-                        f"Verifier rejected previous attempt ({'; '.join(verdict.reasons)}). "
-                        "Fix the issue and respond again."
-                    ),
+                    "role": "user",
+                    "name": "verifier",
+                    "content": feedback_text,
                 },
             ],
         }
